@@ -47,6 +47,17 @@ class _ForecastIdentity:
     resolution_date: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class _CompatibilityResult:
+    errors: list[str]
+    warnings: list[str]
+    market_covered: int
+    market_expected: int
+    dataset_covered: int
+    dataset_expected: int
+    coverage_available: bool = True
+
+
 class _ForecastSetIncompatibility(ValueError):
     pass
 
@@ -79,21 +90,14 @@ def validate(path: str | Path) -> ValidationResult:
             top_level_errors,
             warnings,
         )
-    forecast_errors = _forecast_field_errors(forecast_set["forecasts"])
-    if forecast_errors:
-        return _write_failure_result(
-            artifact_path,
-            forecast_set_path,
-            forecast_errors,
-            warnings,
-        )
+    forecast_errors, valid_forecasts = _forecast_field_errors(forecast_set["forecasts"])
 
     question_set_name = forecast_set.get("question_set")
     if not isinstance(question_set_name, str):
         return _write_failure_result(
             artifact_path,
             forecast_set_path,
-            "The Forecast Set does not name a Question Set",
+            [*forecast_errors, "The Forecast Set does not name a Question Set"],
             warnings,
         )
     question_set_store = workspace / _QUESTION_SET_STORE
@@ -105,7 +109,10 @@ def validate(path: str | Path) -> ValidationResult:
         return _write_failure_result(
             artifact_path,
             forecast_set_path,
-            "The Forecast Set must name a cached Question Set filename",
+            [
+                *forecast_errors,
+                "The Forecast Set must name a cached Question Set filename",
+            ],
             warnings,
         )
     question_set_path = question_set_store / question_set_component
@@ -121,7 +128,10 @@ def validate(path: str | Path) -> ValidationResult:
         return _write_failure_result(
             artifact_path,
             forecast_set_path,
-            "The Forecast Set must name a cached Question Set filename",
+            [
+                *forecast_errors,
+                "The Forecast Set must name a cached Question Set filename",
+            ],
             warnings,
         )
     try:
@@ -130,8 +140,11 @@ def validate(path: str | Path) -> ValidationResult:
         return _write_failure_result(
             artifact_path,
             forecast_set_path,
-            f"The exact Question Set {question_set_name!r} is not cached; download "
-            "it before rerunning Submission Preflight",
+            [
+                *forecast_errors,
+                f"The exact Question Set {question_set_name!r} is not cached; "
+                "download it before rerunning Submission Preflight",
+            ],
             warnings,
         )
     except OSError as error:
@@ -145,25 +158,20 @@ def validate(path: str | Path) -> ValidationResult:
         forecast_set["organization"],
         question_set,
     )
-    if filename_errors:
-        return _write_failure_result(
-            artifact_path,
-            forecast_set_path,
-            filename_errors,
-            warnings,
-        )
-
-    compatibility_errors = _complete_compatibility_errors(
-        forecast_set,
+    compatibility = _compatibility_result(
+        valid_forecasts,
         question_set,
         question_set_name,
     )
-    if compatibility_errors:
+    warnings.extend(compatibility.warnings)
+    errors = [*forecast_errors, *filename_errors, *compatibility.errors]
+    if errors:
         return _write_failure_result(
             artifact_path,
             forecast_set_path,
-            compatibility_errors,
+            errors,
             warnings,
+            compatibility,
         )
 
     status = ValidationStatus.PASS_WITH_WARNINGS if warnings else ValidationStatus.PASS
@@ -173,6 +181,7 @@ def validate(path: str | Path) -> ValidationResult:
         f"Forecast Set: {forecast_set_path}\n\n"
         f"Question Set: {question_set_path}\n"
     )
+    report += _render_coverage(compatibility)
     report += _render_findings("Warnings", warnings)
     _write_validation_artifact(artifact_path, report)
     return ValidationResult(status, artifact_path)
@@ -235,12 +244,16 @@ def _top_level_field_errors(forecast_set: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _forecast_field_errors(forecasts: list[Any]) -> list[str]:
+def _forecast_field_errors(
+    forecasts: list[Any],
+) -> tuple[list[str], list[tuple[int, dict[str, Any]]]]:
     errors: list[str] = []
+    valid_forecasts: list[tuple[int, dict[str, Any]]] = []
     for row_number, forecast in enumerate(forecasts, start=1):
         if type(forecast) is not dict:
             errors.append(f"Forecast row {row_number} must be an object")
             continue
+        error_count = len(errors)
         errors.extend(
             f"Forecast row {row_number} required field {field!r} is missing"
             for field in _REQUIRED_FORECAST_FIELDS
@@ -275,7 +288,9 @@ def _forecast_field_errors(forecasts: list[Any]) -> list[str]:
                     f"Forecast row {row_number} optional field 'reasoning' must be "
                     "a string or null"
                 )
-    return errors
+        if len(errors) == error_count:
+            valid_forecasts.append((row_number, forecast))
+    return errors, valid_forecasts
 
 
 def _is_valid_probability(value: Any) -> bool:
@@ -364,6 +379,7 @@ def _write_failure_result(
     forecast_set_path: Path,
     error_messages: str | list[str],
     warnings: list[str] | None = None,
+    compatibility: _CompatibilityResult | None = None,
 ) -> ValidationResult:
     if isinstance(error_messages, str):
         error_messages = [error_messages]
@@ -372,6 +388,8 @@ def _write_failure_result(
         "Status: FAIL\n\n"
         f"Forecast Set: {forecast_set_path}\n"
     )
+    if compatibility is not None:
+        report += _render_coverage(compatibility)
     report += _render_findings("Errors", error_messages)
     report += _render_findings("Warnings", warnings or [])
     _write_validation_artifact(artifact_path, report)
@@ -383,6 +401,24 @@ def _render_findings(heading: str, messages: list[str]) -> str:
         return ""
     rendered_messages = "".join(f"- {message}\n" for message in messages)
     return f"\n## {heading}\n\n{rendered_messages}"
+
+
+def _render_coverage(compatibility: _CompatibilityResult) -> str:
+    if not compatibility.coverage_available:
+        return ""
+    return (
+        "\n## Coverage\n\n"
+        f"- Market Questions: {compatibility.market_covered}/"
+        f"{compatibility.market_expected} "
+        f"({_coverage_percentage(compatibility.market_covered, compatibility.market_expected):.2f}%)\n"
+        f"- Dataset Questions: {compatibility.dataset_covered}/"
+        f"{compatibility.dataset_expected} "
+        f"({_coverage_percentage(compatibility.dataset_covered, compatibility.dataset_expected):.2f}%)\n"
+    )
+
+
+def _coverage_percentage(covered: int, expected: int) -> float:
+    return 100.0 if expected == 0 else covered / expected * 100
 
 
 def _write_validation_artifact(artifact_path: Path, report: str) -> None:
@@ -405,11 +441,11 @@ def _read_json_object(path: Path, description: str) -> dict[str, Any]:
     return document
 
 
-def _complete_compatibility_errors(
-    forecast_set: dict[str, Any],
+def _compatibility_result(
+    forecasts: list[tuple[int, dict[str, Any]]],
     question_set: dict[str, Any],
     question_set_name: str,
-) -> list[str]:
+) -> _CompatibilityResult:
     if question_set.get("question_set") != question_set_name:
         raise ToolkitError(
             "The cached Question Set identity does not match its filename"
@@ -419,37 +455,160 @@ def _complete_compatibility_errors(
     questions = question_set.get("questions")
     if not isinstance(questions, list):
         raise ToolkitError("The cached Question Set has invalid questions metadata")
-    for question in questions:
+    for question_number, question in enumerate(questions, start=1):
         if not isinstance(question, dict):
             raise ToolkitError("The cached Question Set contains an invalid question")
         identifier = question.get("id")
         source = question.get("source")
         resolution_dates = question.get("resolution_dates")
+        if isinstance(identifier, list):
+            return _CompatibilityResult(
+                errors=[
+                    f"Question Set question {question_number} uses an unsupported "
+                    "legacy combination identifier; current Forecast identities "
+                    "require string ids"
+                ],
+                warnings=[],
+                market_covered=0,
+                market_expected=0,
+                dataset_covered=0,
+                dataset_expected=0,
+                coverage_available=False,
+            )
+        if type(identifier) is not str or type(source) is not str:
+            raise ToolkitError(
+                "The cached Question Set contains invalid question identity metadata"
+            )
         if resolution_dates == "N/A":
             expected[_ForecastIdentity(source, identifier, None)] += 1
         elif isinstance(resolution_dates, list):
             for resolution_date in resolution_dates:
+                if type(resolution_date) is not str:
+                    raise ToolkitError(
+                        "The cached Question Set has invalid resolution dates"
+                    )
                 expected[_ForecastIdentity(source, identifier, resolution_date)] += 1
         else:
             raise ToolkitError("The cached Question Set has invalid resolution dates")
 
     actual = Counter[_ForecastIdentity]()
-    forecasts = forecast_set.get("forecasts")
-    if not isinstance(forecasts, list):
-        raise ToolkitError("The Forecast Set has invalid forecasts metadata")
-    for forecast in forecasts:
-        if not isinstance(forecast, dict):
-            raise ToolkitError("The Forecast Set contains an invalid Forecast")
+    expected_questions = {
+        (identity.source, identity.identifier) for identity in expected
+    }
+    market_questions = {
+        (identity.source, identity.identifier)
+        for identity in expected
+        if identity.resolution_date is None
+    }
+    errors: list[str] = []
+    rows_by_identity: dict[_ForecastIdentity, list[int]] = {}
+    for row_number, forecast in forecasts:
+        source = forecast.get("source")
+        identifier = forecast.get("id")
+        resolution_date = forecast.get("resolution_date")
+        if (
+            not isinstance(source, str)
+            or not isinstance(identifier, str)
+            or (resolution_date is not None and not isinstance(resolution_date, str))
+        ):
+            raise ToolkitError("The Forecast Set contains an invalid Forecast identity")
         identity = _ForecastIdentity(
-            source=forecast.get("source"),
-            identifier=forecast.get("id"),
-            resolution_date=forecast.get("resolution_date"),
+            source=source,
+            identifier=identifier,
+            resolution_date=resolution_date,
         )
         actual[identity] += 1
+        rows_by_identity.setdefault(identity, []).append(row_number)
+        question_identity = (identity.source, identity.identifier)
+        if question_identity not in expected_questions:
+            errors.append(
+                f"Forecast row {row_number} has unknown identity source "
+                f"{identity.source!r} and id {identity.identifier!r}"
+            )
+        elif (
+            question_identity in market_questions
+            and identity.resolution_date is not None
+        ):
+            errors.append(
+                f"Forecast row {row_number} field 'resolution_date' must be null for "
+                f"Market Question source {identity.source!r} and id "
+                f"{identity.identifier!r}; found {identity.resolution_date!r}"
+            )
+        elif question_identity not in market_questions and identity not in expected:
+            requested_dates = ", ".join(
+                repr(expected_identity.resolution_date)
+                for expected_identity in expected
+                if (
+                    expected_identity.source,
+                    expected_identity.identifier,
+                )
+                == question_identity
+            )
+            errors.append(
+                f"Forecast row {row_number} field 'resolution_date' must be one of "
+                f"{requested_dates} for Dataset Question source {identity.source!r} "
+                f"and id {identity.identifier!r}; found {identity.resolution_date!r}"
+            )
 
-    if actual != expected:
-        return [
-            "The Forecast Set is not complete and compatible with the referenced "
-            "Question Set"
-        ]
-    return []
+    for identity, row_numbers in rows_by_identity.items():
+        if identity not in expected or len(row_numbers) == 1:
+            continue
+        rendered_rows = ", ".join(str(row_number) for row_number in row_numbers)
+        rendered_resolution_date = (
+            "null"
+            if identity.resolution_date is None
+            else repr(identity.resolution_date)
+        )
+        errors.append(
+            f"Forecast rows {rendered_rows} duplicate expected identity source "
+            f"{identity.source!r}, id {identity.identifier!r}, resolution_date "
+            f"{rendered_resolution_date}"
+        )
+
+    matched = expected & actual
+    market_expected = sum(
+        count
+        for identity, count in expected.items()
+        if identity.resolution_date is None
+    )
+    market_covered = sum(
+        count for identity, count in matched.items() if identity.resolution_date is None
+    )
+    dataset_covered = matched.total() - market_covered
+    dataset_expected = expected.total() - market_expected
+    for category, covered, expected_count in (
+        ("Market Question", market_covered, market_expected),
+        ("Dataset Question", dataset_covered, dataset_expected),
+    ):
+        if expected_count > 0 and covered * 100 < expected_count * 95:
+            errors.append(
+                f"{category} Coverage is "
+                f"{_coverage_percentage(covered, expected_count):.2f}% "
+                f"({covered}/{expected_count}), below required 95%"
+            )
+
+    warnings: list[str] = []
+    for identity in (expected - actual).elements():
+        category = (
+            "Market Question"
+            if identity.resolution_date is None
+            else "Dataset Question"
+        )
+        rendered_resolution_date = (
+            "null"
+            if identity.resolution_date is None
+            else repr(identity.resolution_date)
+        )
+        warnings.append(
+            f"Missing {category} Forecast for source {identity.source!r}, id "
+            f"{identity.identifier!r}, resolution_date {rendered_resolution_date}"
+        )
+
+    return _CompatibilityResult(
+        errors=errors,
+        warnings=warnings,
+        market_covered=market_covered,
+        market_expected=market_expected,
+        dataset_covered=dataset_covered,
+        dataset_expected=dataset_expected,
+    )

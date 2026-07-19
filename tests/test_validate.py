@@ -55,7 +55,10 @@ FORECAST_SET: dict[str, Any] = {
 }
 
 
-def _cache_question_set(tmp_path: Path) -> Path:
+def _cache_question_set(
+    tmp_path: Path,
+    question_set: dict[str, Any] = QUESTION_SET,
+) -> Path:
     question_set_path = (
         tmp_path
         / ".forecastbench"
@@ -64,7 +67,7 @@ def _cache_question_set(tmp_path: Path) -> Path:
         / "2026-07-19-llm.json"
     )
     question_set_path.parent.mkdir(parents=True)
-    question_set_path.write_text(json.dumps(QUESTION_SET), encoding="utf-8")
+    question_set_path.write_text(json.dumps(question_set), encoding="utf-8")
     return question_set_path
 
 
@@ -97,7 +100,10 @@ def test_validates_complete_forecast_set_against_exact_cached_question_set(
         "# ForecastBench Submission Preflight\n\n"
         "Status: PASS\n\n"
         f"Forecast Set: {forecast_set_path}\n\n"
-        f"Question Set: {question_set_path}\n"
+        f"Question Set: {question_set_path}\n\n"
+        "## Coverage\n\n"
+        "- Market Questions: 1/1 (100.00%)\n"
+        "- Dataset Questions: 2/2 (100.00%)\n"
     )
     assert forecast_set_path.read_bytes() == original_forecast
     assert question_set_path.read_bytes() == original_question_set
@@ -415,7 +421,7 @@ def test_forecast_identity_fields_are_not_coerced(
     assert expected_finding in result.artifact_path.read_text(encoding="utf-8")
 
 
-def test_forecast_set_incompatibility_returns_fail_instead_of_raising(
+def test_unknown_forecast_identity_returns_row_specific_fail_finding(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -432,10 +438,245 @@ def test_forecast_set_incompatibility_returns_fail_instead_of_raising(
     result = forecastbench_toolkit.validate(forecast_set_path)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
     assert (
-        "Forecast Set is not complete and compatible with the referenced Question Set"
+        "Forecast row 1 has unknown identity source 'Manifold' and id 'market-1'"
+        in report
+    )
+    assert "Market Questions: 0/1 (0.00%)" in report
+    assert "Dataset Questions: 2/2 (100.00%)" in report
+
+
+def test_market_question_requires_null_resolution_date(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts[0]["resolution_date"] = "2026-07-26"
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert (
+        "Forecast row 1 field 'resolution_date' must be null for Market Question "
+        "source 'manifold' and id 'market-1'; found '2026-07-26'" in report
+    )
+    assert "Market Questions: 0/1 (0.00%)" in report
+    assert "Dataset Questions: 2/2 (100.00%)" in report
+    assert "Missing Market Question Forecast" in report
+
+
+def test_dataset_question_requires_exact_requested_resolution_date(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts[1]["resolution_date"] = "2026-07-27"
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert (
+        "Forecast row 2 field 'resolution_date' must be one of '2026-07-26', "
+        "'2026-08-18' for Dataset Question source 'yfinance' and id 'DATA'; "
+        "found '2026-07-27'" in report
+    )
+    assert "Market Questions: 1/1 (100.00%)" in report
+    assert "Dataset Questions: 1/2 (50.00%)" in report
+    assert "Missing Dataset Question Forecast" in report
+
+
+def test_duplicate_expected_forecast_identity_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts.append(dict(forecasts[0]) | {"forecast": 0.8})
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert (
+        "Forecast rows 1, 4 duplicate expected identity source 'manifold', id "
+        "'market-1', resolution_date null" in report
+    )
+    assert "Market Questions: 1/1 (100.00%)" in report
+    assert "Dataset Questions: 2/2 (100.00%)" in report
+
+
+def test_missing_dataset_forecast_is_reported_and_reduces_only_dataset_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [FORECAST_SET["forecasts"][0], FORECAST_SET["forecasts"][2]]
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "Market Questions: 1/1 (100.00%)" in report
+    assert "Dataset Questions: 1/2 (50.00%)" in report
+    assert "Dataset Question Coverage is 50.00% (1/2), below required 95%" in report
+    assert (
+        "Missing Dataset Question Forecast for source 'yfinance', id 'DATA', "
+        "resolution_date '2026-07-26'" in report
+    )
+
+
+def test_only_structurally_valid_forecasts_count_toward_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    invalid_market_forecast = FORECAST_SET["forecasts"][0] | {"forecast": "0.4"}
+    forecasts = [invalid_market_forecast, FORECAST_SET["forecasts"][1]]
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "Forecast row 1 field 'forecast' must be a finite JSON number" in report
+    assert "Market Questions: 0/1 (0.00%)" in report
+    assert "Dataset Questions: 1/2 (50.00%)" in report
+    assert "Market Question Coverage is 0.00% (0/1), below required 95%" in report
+    assert "Missing Market Question Forecast" in report
+    assert "resolution_date null" in report
+    assert (
+        "Missing Dataset Question Forecast for source 'yfinance', id 'DATA', "
+        "resolution_date '2026-08-18'" in report
+    )
+    assert report.count("Missing ") == 2
+
+
+def test_legacy_combination_identifier_returns_clear_unsupported_format_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    legacy_question_set = QUESTION_SET | {
+        "questions": [
+            {
+                "id": ["legacy-left", "legacy-right"],
+                "source": "legacy-combination",
+                "resolution_dates": "N/A",
+            }
+        ]
+    }
+    _cache_question_set(tmp_path, legacy_question_set)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": []}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "Question Set question 1 uses an unsupported legacy combination identifier; "
+        "current Forecast identities require string ids"
         in result.artifact_path.read_text(encoding="utf-8")
     )
+
+
+def test_exact_95_percent_coverage_in_each_category_passes_with_all_missing_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    market_questions = [
+        {"id": f"market-{number}", "source": "manifold", "resolution_dates": "N/A"}
+        for number in range(20)
+    ]
+    dataset_dates = [
+        *[f"2026-08-{day:02d}" for day in range(1, 32)],
+        *[f"2026-09-{day:02d}" for day in range(1, 10)],
+    ]
+    dataset_questions = [
+        {
+            "id": "DATA-ONE",
+            "source": "yfinance",
+            "resolution_dates": dataset_dates[:1],
+        },
+        {
+            "id": "DATA-MANY",
+            "source": "yfinance",
+            "resolution_dates": dataset_dates[1:],
+        },
+    ]
+    question_set = QUESTION_SET | {"questions": [*market_questions, *dataset_questions]}
+    _cache_question_set(tmp_path, question_set)
+    market_forecasts = [
+        {
+            "id": question["id"],
+            "source": question["source"],
+            "forecast": 0.5,
+            "resolution_date": None,
+        }
+        for question in market_questions
+    ]
+    dataset_forecasts = [
+        {
+            "id": question["id"],
+            "source": question["source"],
+            "forecast": 0.5,
+            "resolution_date": resolution_date,
+        }
+        for question in dataset_questions
+        for resolution_date in question["resolution_dates"]
+    ]
+    eligible_forecasts = [*market_forecasts[:-1], *dataset_forecasts[:-2]]
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": eligible_forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.PASS_WITH_WARNINGS
+    assert "Market Questions: 19/20 (95.00%)" in report
+    assert "Dataset Questions: 38/40 (95.00%)" in report
+    assert "## Errors" not in report
+    assert report.count("Missing ") == 3
 
 
 def test_unknown_top_level_and_forecast_fields_produce_warnings(
