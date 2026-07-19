@@ -102,6 +102,10 @@ class _CheckResult:
     reason: str | None = None
 
 
+_PASSED_CHECK = _CheckResult(_CheckStatus.PASS)
+_FAILED_CHECK = _CheckResult(_CheckStatus.FAIL)
+
+
 @dataclass(slots=True)
 class _ArtifactState:
     artifact_path: Path
@@ -147,39 +151,55 @@ def validate(path: str | Path) -> ValidationResult:
     try:
         forecast_set_content = _read_forecast_set_content(forecast_set_path)
     except _ForecastSetIncompatibility as error:
-        return _complete_validation(artifact, ValidationStatus.FAIL, [str(error)], [])
+        return _write_validation_result(
+            artifact, ValidationStatus.FAIL, [str(error)], []
+        )
 
     artifact.forecast_set_sha256 = _sha256(forecast_set_content)
     try:
         forecast_set = _parse_forecast_set(forecast_set_content)
     except _ForecastSetIncompatibility as error:
         artifact.header = _skipped_check("Forecast Set JSON could not be parsed")
-        return _complete_validation(artifact, ValidationStatus.FAIL, [str(error)], [])
+        return _write_validation_result(
+            artifact, ValidationStatus.FAIL, [str(error)], []
+        )
+
+    question_set_name = forecast_set.get("question_set")
+    question_set_path = (
+        _question_set_path(workspace, question_set_name)
+        if type(question_set_name) is str
+        else None
+    )
+    question_set_content: bytes | None = None
+    if question_set_path is not None:
+        artifact.question_set_path = question_set_path
+        artifact.filename = _skipped_check("Question Set was unavailable")
+        question_set_content = _read_question_set_content(question_set_path)
+        if question_set_content is not None:
+            artifact.question_set_sha256 = _sha256(question_set_content)
 
     warnings = _unknown_field_warnings(forecast_set)
     top_level_errors = _top_level_field_errors(forecast_set)
     if top_level_errors:
-        artifact.header = _failed_check()
-        return _complete_validation(
+        artifact.header = _FAILED_CHECK
+        artifact.filename = _skipped_check("Forecast Set header failed")
+        artifact.forecast_rows = _skipped_check("Forecast Set header failed")
+        artifact.compatibility = _skipped_check("Forecast Set header failed")
+        artifact.coverage_skipped_reason = "Forecast Set header failed"
+        return _write_validation_result(
             artifact,
             ValidationStatus.FAIL,
             top_level_errors,
             warnings,
         )
-    artifact.header = _passed_check()
+    artifact.header = _PASSED_CHECK
 
     forecast_errors, forecast_rows = _forecast_field_errors(forecast_set["forecasts"])
-    artifact.forecast_rows = _failed_check() if forecast_errors else _passed_check()
+    artifact.forecast_rows = _FAILED_CHECK if forecast_errors else _PASSED_CHECK
 
-    question_set_name = forecast_set["question_set"]
-    question_set_store = workspace / _QUESTION_SET_STORE
-    question_set_component = Path(question_set_name)
-    if (
-        question_set_name in {"", ".", ".."}
-        or question_set_component.name != question_set_name
-    ):
-        artifact.header = _failed_check()
-        return _complete_validation(
+    if type(question_set_name) is not str or question_set_path is None:
+        artifact.header = _FAILED_CHECK
+        return _write_validation_result(
             artifact,
             ValidationStatus.FAIL,
             [
@@ -188,33 +208,8 @@ def validate(path: str | Path) -> ValidationResult:
             ],
             warnings,
         )
-    question_set_path = question_set_store / question_set_component
-    try:
-        contained_in_store = question_set_path.resolve().is_relative_to(
-            question_set_store.resolve()
-        )
-    except (OSError, RuntimeError) as error:
-        raise ToolkitError(
-            f"Could not locate the cached Question Set at {question_set_path}"
-        ) from error
-    if not contained_in_store:
-        artifact.header = _failed_check()
-        return _complete_validation(
-            artifact,
-            ValidationStatus.FAIL,
-            [
-                *forecast_errors,
-                "The Forecast Set must name a cached Question Set filename",
-            ],
-            warnings,
-        )
-    artifact.question_set_path = question_set_path
-    artifact.filename = _skipped_check("Question Set was unavailable")
-
-    try:
-        question_set_path.stat()
-    except FileNotFoundError:
-        return _complete_validation(
+    if question_set_content is None:
+        return _write_validation_result(
             artifact,
             ValidationStatus.FAIL,
             [
@@ -224,29 +219,22 @@ def validate(path: str | Path) -> ValidationResult:
             ],
             warnings,
         )
-    except OSError as error:
-        raise ToolkitError(
-            f"Could not locate the cached Question Set at {question_set_path}"
-        ) from error
-    question_set, question_set_content = _read_json_object(
-        question_set_path, "Question Set"
+    question_set = _parse_json_object(
+        question_set_content, question_set_path, "Question Set"
     )
-    artifact.question_set_sha256 = _sha256(question_set_content)
 
     filename_errors = _filename_errors(
         forecast_set_path.name,
         forecast_set["organization"],
         question_set,
     )
-    artifact.filename = _failed_check() if filename_errors else _passed_check()
+    artifact.filename = _FAILED_CHECK if filename_errors else _PASSED_CHECK
     compatibility = _compatibility_result(
         forecast_rows,
         question_set,
         question_set_name,
     )
-    artifact.compatibility = (
-        _failed_check() if compatibility.errors else _passed_check()
-    )
+    artifact.compatibility = _FAILED_CHECK if compatibility.errors else _PASSED_CHECK
     artifact.coverage = compatibility
     if not compatibility.coverage_available:
         artifact.coverage_skipped_reason = (
@@ -261,7 +249,7 @@ def validate(path: str | Path) -> ValidationResult:
         if warnings
         else ValidationStatus.PASS
     )
-    return _complete_validation(artifact, status, errors, warnings)
+    return _write_validation_result(artifact, status, errors, warnings)
 
 
 def _read_forecast_set_content(path: Path) -> bytes:
@@ -289,6 +277,35 @@ def _parse_forecast_set(content: bytes) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise _ForecastSetIncompatibility("The Forecast Set must be a JSON object")
     return document
+
+
+def _question_set_path(workspace: Path, question_set_name: str) -> Path | None:
+    question_set_component = Path(question_set_name)
+    if (
+        question_set_name in {"", ".", ".."}
+        or question_set_component.name != question_set_name
+    ):
+        return None
+    question_set_store = workspace / _QUESTION_SET_STORE
+    question_set_path = question_set_store / question_set_component
+    try:
+        contained_in_store = question_set_path.resolve().is_relative_to(
+            question_set_store.resolve()
+        )
+    except (OSError, RuntimeError) as error:
+        raise ToolkitError(
+            f"Could not locate the cached Question Set at {question_set_path}"
+        ) from error
+    return question_set_path if contained_in_store else None
+
+
+def _read_question_set_content(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ToolkitError(f"Could not read the Question Set at {path}") from error
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -473,19 +490,11 @@ def _organization_slug(organization: str) -> str:
     return "".join(characters).strip("_")
 
 
-def _passed_check() -> _CheckResult:
-    return _CheckResult(_CheckStatus.PASS)
-
-
-def _failed_check() -> _CheckResult:
-    return _CheckResult(_CheckStatus.FAIL)
-
-
 def _skipped_check(reason: str) -> _CheckResult:
     return _CheckResult(_CheckStatus.SKIPPED, reason)
 
 
-def _complete_validation(
+def _write_validation_result(
     artifact: _ArtifactState,
     status: ValidationStatus,
     errors: list[str],
@@ -576,7 +585,7 @@ def _write_validation_artifact(artifact_path: Path, report: str) -> None:
             os.fsync(temporary_file.fileno())
         os.replace(temporary_path, artifact_path)
         temporary_path = None
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise ToolkitError(
             f"Could not write the Validation Artifact at {artifact_path}"
         ) from error
@@ -592,15 +601,18 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _read_json_object(path: Path, description: str) -> tuple[dict[str, Any], bytes]:
+def _parse_json_object(
+    content: bytes,
+    path: Path,
+    description: str,
+) -> dict[str, Any]:
     try:
-        content = path.read_bytes()
         document = json.loads(content)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ToolkitError(f"Could not read the {description} at {path}") from error
     if not isinstance(document, dict):
         raise ToolkitError(f"The {description} must be a JSON object")
-    return document, content
+    return document
 
 
 def _compatibility_result(

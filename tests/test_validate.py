@@ -290,6 +290,35 @@ def test_missing_required_top_level_fields_are_reported_together(
         assert f"required top-level field '{field}' is missing" in report
 
 
+def test_available_question_set_identity_is_reported_when_header_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_set_path = _cache_question_set(tmp_path)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    incomplete_forecast_set = {
+        field: value for field, value in FORECAST_SET.items() if field != "model"
+    }
+    forecast_set_path.write_text(
+        json.dumps(incomplete_forecast_set),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert f"- Question Set Path: {question_set_path}" in report
+    assert (
+        f"- Question Set SHA-256: `{hashlib.sha256(question_set_path.read_bytes()).hexdigest()}`"
+        in report
+    )
+    assert "- Header: FAIL" in report
+    assert "- Filename: SKIPPED — Forecast Set header failed" in report
+    assert "required top-level field 'model' is missing" in report
+
+
 @pytest.mark.parametrize(
     ("field", "value", "expected_finding"),
     [
@@ -875,6 +904,20 @@ def test_failure_to_write_validation_artifact_raises_public_toolkit_error(
         match="Could not write the Validation Artifact",
     ):
         forecastbench_toolkit.validate(tmp_path / "missing.json")
+
+
+def test_artifact_serialization_failure_raises_public_toolkit_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / os.fsdecode(b"missing-\xff.json")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match="Could not write the Validation Artifact",
+    ):
+        forecastbench_toolkit.validate(forecast_set_path)
 
 
 def test_failed_atomic_replacement_preserves_previous_complete_artifact(
