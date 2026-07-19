@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,7 +26,7 @@ QUESTION_SET = {
     ],
 }
 
-FORECAST_SET = {
+FORECAST_SET: dict[str, Any] = {
     "organization": "ACME, Inc.",
     "model": "Example Model",
     "model_organization": "Example Lab",
@@ -54,10 +55,7 @@ FORECAST_SET = {
 }
 
 
-def test_validates_complete_forecast_set_against_exact_cached_question_set(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+def _cache_question_set(tmp_path: Path) -> Path:
     question_set_path = (
         tmp_path
         / ".forecastbench"
@@ -67,6 +65,14 @@ def test_validates_complete_forecast_set_against_exact_cached_question_set(
     )
     question_set_path.parent.mkdir(parents=True)
     question_set_path.write_text(json.dumps(QUESTION_SET), encoding="utf-8")
+    return question_set_path
+
+
+def test_validates_complete_forecast_set_against_exact_cached_question_set(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_set_path = _cache_question_set(tmp_path)
     forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
     forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
     original_forecast = forecast_set_path.read_bytes()
@@ -122,8 +128,505 @@ def test_does_not_use_question_set_outside_current_forecast_workspace(
     forecast_set_path.write_text(json.dumps(forecast_set), encoding="utf-8")
     monkeypatch.chdir(workspace)
 
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "Forecast Set must name a cached Question Set filename"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+
+
+def test_malformed_forecast_set_returns_fail_artifact_without_rewriting_input(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    malformed_content = b'{"organization": "ACME, Inc.",'
+    forecast_set_path.write_bytes(malformed_content)
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert result.artifact_path == (
+        tmp_path
+        / ".forecastbench"
+        / "validation"
+        / "2026-07-19.acme_inc.1.validation.md"
+    )
+    assert "malformed JSON" in result.artifact_path.read_text(encoding="utf-8")
+    assert forecast_set_path.read_bytes() == malformed_content
+
+
+@pytest.mark.parametrize("document", [None, [], "Forecast Set"])
+def test_forecast_set_document_must_be_a_json_object(
+    document: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "Forecast Set must be a JSON object" in result.artifact_path.read_text(
+        encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_finding"),
+    [
+        (
+            b'{"organization": "first", "organization": "second"}',
+            "duplicate object key 'organization'",
+        ),
+        (b'{"forecast": NaN}', "non-standard numeric constant 'NaN'"),
+        (b'{"forecast": Infinity}', "non-standard numeric constant 'Infinity'"),
+        (b'{"forecast": -Infinity}', "non-standard numeric constant '-Infinity'"),
+    ],
+)
+def test_strict_json_findings_are_reported_without_changing_forecast_set(
+    content: bytes,
+    expected_finding: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_bytes(content)
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert expected_finding in result.artifact_path.read_text(encoding="utf-8")
+    assert forecast_set_path.read_bytes() == content
+
+
+def test_missing_required_top_level_fields_are_reported_together(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    for field in (
+        "organization",
+        "model",
+        "model_organization",
+        "question_set",
+        "forecasts",
+    ):
+        assert f"required top-level field '{field}' is missing" in report
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected_finding"),
+    [
+        ("organization", 9, "field 'organization' must be a non-empty string"),
+        ("organization", "", "field 'organization' must be a non-empty string"),
+        ("model", None, "field 'model' must be a non-empty string"),
+        ("model", "", "field 'model' must be a non-empty string"),
+        (
+            "model_organization",
+            [],
+            "field 'model_organization' must be a non-empty string",
+        ),
+        (
+            "model_organization",
+            "",
+            "field 'model_organization' must be a non-empty string",
+        ),
+        ("question_set", True, "field 'question_set' must be a non-empty string"),
+        ("question_set", "", "field 'question_set' must be a non-empty string"),
+        ("forecasts", {}, "field 'forecasts' must be an array"),
+    ],
+)
+def test_top_level_fields_require_exact_types_without_coercion(
+    field: str,
+    value: object,
+    expected_finding: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {field: value}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert expected_finding in result.artifact_path.read_text(encoding="utf-8")
+
+
+def test_forecast_rows_are_objects_with_all_required_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": [None, {}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "Forecast row 1 must be an object" in report
+    for field in ("id", "source", "forecast", "resolution_date"):
+        assert f"Forecast row 2 required field '{field}' is missing" in report
+
+
+@pytest.mark.parametrize("probability", [True, False, "0.4", None, [], -0.01, 1.01])
+def test_probabilities_require_exact_json_numbers_in_the_closed_unit_interval(
+    probability: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    invalid_forecast = FORECAST_SET["forecasts"][0] | {"forecast": probability}
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": [invalid_forecast]}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "Forecast row 1 field 'forecast' must be a finite JSON number in [0,1]"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+
+
+def test_overflowing_standard_json_number_is_not_a_finite_probability(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    content = json.dumps(FORECAST_SET | {"forecasts": [FORECAST_SET["forecasts"][0]]})
+    content = content.replace('"forecast": 0.4', '"forecast": 1e400')
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(content, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "field 'forecast' must be a finite JSON number in [0,1]"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+
+
+@pytest.mark.parametrize("reasoning", [True, 0, [], {}])
+def test_reasoning_accepts_only_strings_or_null(
+    reasoning: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    invalid_forecast = FORECAST_SET["forecasts"][0] | {"reasoning": reasoning}
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": [invalid_forecast]}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "Forecast row 1 optional field 'reasoning' must be a string or null"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+
+
+def test_probability_boundaries_and_all_reasoning_forms_are_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts[0]["forecast"] = 0
+    forecasts[0]["reasoning"] = None
+    forecasts[1]["forecast"] = 1
+    forecasts[2]["forecast"] = 0.5
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.PASS
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected_finding"),
+    [
+        ("id", 1, "field 'id' must be a non-empty string"),
+        ("id", "", "field 'id' must be a non-empty string"),
+        ("source", True, "field 'source' must be a non-empty string"),
+        ("source", "", "field 'source' must be a non-empty string"),
+        (
+            "resolution_date",
+            20260719,
+            "field 'resolution_date' must be a string or null",
+        ),
+    ],
+)
+def test_forecast_identity_fields_are_not_coerced(
+    field: str,
+    value: object,
+    expected_finding: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    invalid_forecast = FORECAST_SET["forecasts"][0] | {field: value}
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": [invalid_forecast]}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert expected_finding in result.artifact_path.read_text(encoding="utf-8")
+
+
+def test_forecast_set_incompatibility_returns_fail_instead_of_raising(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts[0]["source"] = "Manifold"
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert (
+        "Forecast Set is not complete and compatible with the referenced Question Set"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+
+
+def test_unknown_top_level_and_forecast_fields_produce_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
+    forecasts[0]["confidence_label"] = "medium"
+    forecast_set = FORECAST_SET | {
+        "forecasts": forecasts,
+        "submission_note": "extra metadata",
+    }
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(forecast_set), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.PASS_WITH_WARNINGS
+    assert "Unknown top-level field 'submission_note'" in report
+    assert "Forecast row 1 has unknown field 'confidence_label'" in report
+
+
+def test_errors_determine_fail_while_unknown_fields_remain_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    invalid_forecast = FORECAST_SET["forecasts"][0] | {
+        "forecast": "0.4",
+        "confidence_label": "medium",
+    }
+    forecast_set = FORECAST_SET | {
+        "forecasts": [invalid_forecast],
+        "submission_note": "extra metadata",
+    }
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(forecast_set), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "## Errors" in report
+    assert "field 'forecast' must be a finite JSON number" in report
+    assert "## Warnings" in report
+    assert "Unknown top-level field 'submission_note'" in report
+    assert "Forecast row 1 has unknown field 'confidence_label'" in report
+
+
+def test_missing_forecast_set_returns_actionable_fail_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "missing.json"
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert f"Forecast Set does not exist at {forecast_set_path}" in report
+
+
+def test_failure_to_read_forecast_set_raises_public_toolkit_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "forecast.json"
+    forecast_set_path.mkdir()
+    monkeypatch.chdir(tmp_path)
+
     with pytest.raises(
         forecastbench_toolkit.ToolkitError,
-        match="cached Question Set filename",
+        match="Could not read the Forecast Set",
     ):
         forecastbench_toolkit.validate(forecast_set_path)
+
+
+def test_failure_to_write_validation_artifact_raises_public_toolkit_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    validation_store = tmp_path / ".forecastbench" / "validation"
+    validation_store.parent.mkdir()
+    validation_store.write_text("not a directory", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match="Could not write the Validation Artifact",
+    ):
+        forecastbench_toolkit.validate(tmp_path / "missing.json")
+
+
+def test_missing_exact_question_set_returns_actionable_fail_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert "exact Question Set '2026-07-19-llm.json' is not cached" in report
+    assert "download it before rerunning Submission Preflight" in report
+
+
+@pytest.mark.parametrize(
+    ("filename", "organization", "expected_finding"),
+    [
+        (
+            "forecast.json",
+            "ACME, Inc.",
+            "must exactly follow <forecast_due_date>.<organization_slug>.<N>.json",
+        ),
+        (
+            "2026-07-20.acme_inc.1.json",
+            "ACME, Inc.",
+            "Filename date '2026-07-20' must match Question Set forecast due date "
+            "'2026-07-19'",
+        ),
+        (
+            "2026-07-19.anonymous-9.1.json",
+            "Anonymous 9",
+            "Filename Organization Slug 'anonymous-9' must match 'anonymous_9'",
+        ),
+        (
+            "2026-07-19.acme_inc.0.json",
+            "ACME, Inc.",
+            "Filename submission number '0' must be 1, 2, or 3",
+        ),
+        (
+            "2026-07-19.acme_inc.4.json",
+            "ACME, Inc.",
+            "Filename submission number '4' must be 1, 2, or 3",
+        ),
+        (
+            "2026-07-19.acme_inc.01.json",
+            "ACME, Inc.",
+            "Filename submission number '01' must be 1, 2, or 3",
+        ),
+    ],
+)
+def test_filename_structure_date_slug_and_submission_number_are_reported(
+    filename: str,
+    organization: str,
+    expected_finding: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecast_set_path = tmp_path / filename
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"organization": organization}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert expected_finding in result.artifact_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("organization", "slug", "submission_number"),
+    [
+        ("Anonymous 9", "anonymous_9", "1"),
+        ("ACME, Inc.", "acme_inc", "2"),
+        ("__Example / Lab!!", "example_lab", "3"),
+        ("Co-op 42", "co-op_42", "1"),
+    ],
+)
+def test_organization_slug_normalization_and_submission_numbers_are_accepted(
+    organization: str,
+    slug: str,
+    submission_number: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecast_set_path = tmp_path / f"2026-07-19.{slug}.{submission_number}.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"organization": organization}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.PASS

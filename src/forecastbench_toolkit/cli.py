@@ -17,7 +17,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if options.command == "validate":
             result = toolkit.validate(options.forecast_set)
             print(result.status, result.artifact_path)
-            return 0
+            return 1 if result.status is toolkit.ValidationStatus.FAIL else 0
         else:
             result = toolkit.download_question_set(options.forecast_due_date)
     except toolkit.ToolkitError as error:
