@@ -4,15 +4,51 @@ ForecastBench Toolkit downloads round-specific Question Sets and runs Submission
 
 ## Install
 
-Add a published release to a forecasting repository with `uv`:
+### Project dependency
+
+Add a published release to a forecasting repository when that project also imports the Python API:
 
 ```console
 uv add forecastbench-toolkit
 ```
 
-To install an exact build from a source checkout instead, first run `uv build --wheel` in the toolkit checkout and then run `uv add /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.0-py3-none-any.whl` in the forecasting repository.
+Run the CLI from that project environment with `uv run fbtk ...`.
 
-Run CLI examples below as `uv run fbtk ...` when the toolkit is a project dependency. If `fbtk` is already installed in an active environment or as a tool, omit `uv run`.
+### Standalone CLI tool
+
+Install `fbtk` in an isolated uv-managed environment when you want to invoke it directly from any Forecast Workspace without prefixing every command with `uv run`:
+
+```console
+uv tool install forecastbench-toolkit
+```
+
+If the uv tool executable directory is not already on `PATH`, update the shell configuration once and start a new shell:
+
+```console
+uv tool update-shell
+```
+
+The command is then available directly:
+
+```console
+fbtk --help
+```
+
+This tool installation exposes the CLI but does not make `forecastbench_toolkit` importable inside an unrelated Python project; use the project-dependency installation when Python imports are needed.
+
+### Exact local build
+
+To install an exact build from a source checkout, first run `make build` in the toolkit checkout. Then install the generated wheel using the mode you need:
+
+```console
+# From the forecasting repository, for Python and CLI use:
+uv add /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.0-py3-none-any.whl
+
+# From any directory, for direct CLI use:
+uv tool install --force /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.0-py3-none-any.whl
+```
+
+CLI examples below use `uv run fbtk ...` for the project-dependency mode. After a standalone tool installation, omit `uv run` and start each command with `fbtk`.
 
 ## Forecast Workspace
 
