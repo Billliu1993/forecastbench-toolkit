@@ -41,20 +41,48 @@ class ValidationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class _ForecastIdentity:
+class _QuestionIdentity:
     source: str
     identifier: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ForecastIdentity:
+    question: _QuestionIdentity
     resolution_date: str | None
+
+    @property
+    def rendered_resolution_date(self) -> str:
+        return "null" if self.resolution_date is None else repr(self.resolution_date)
+
+
+@dataclass(frozen=True, slots=True)
+class _ForecastRow:
+    row_number: int
+    identity: _ForecastIdentity
+    counts_toward_coverage: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Coverage:
+    covered: int
+    expected: int
+
+    @property
+    def percentage(self) -> float:
+        return 100.0 if self.expected == 0 else self.covered / self.expected * 100
+
+    @property
+    def is_below_threshold(self) -> bool:
+        return self.expected > 0 and self.covered * 100 < self.expected * 95
 
 
 @dataclass(frozen=True, slots=True)
 class _CompatibilityResult:
     errors: list[str]
     warnings: list[str]
-    market_covered: int
-    market_expected: int
-    dataset_covered: int
-    dataset_expected: int
+    market: _Coverage
+    dataset: _Coverage
     coverage_available: bool = True
 
 
@@ -90,7 +118,7 @@ def validate(path: str | Path) -> ValidationResult:
             top_level_errors,
             warnings,
         )
-    forecast_errors, valid_forecasts = _forecast_field_errors(forecast_set["forecasts"])
+    forecast_errors, forecast_rows = _forecast_field_errors(forecast_set["forecasts"])
 
     question_set_name = forecast_set.get("question_set")
     if not isinstance(question_set_name, str):
@@ -159,7 +187,7 @@ def validate(path: str | Path) -> ValidationResult:
         question_set,
     )
     compatibility = _compatibility_result(
-        valid_forecasts,
+        forecast_rows,
         question_set,
         question_set_name,
     )
@@ -246,9 +274,9 @@ def _top_level_field_errors(forecast_set: dict[str, Any]) -> list[str]:
 
 def _forecast_field_errors(
     forecasts: list[Any],
-) -> tuple[list[str], list[tuple[int, dict[str, Any]]]]:
+) -> tuple[list[str], list[_ForecastRow]]:
     errors: list[str] = []
-    valid_forecasts: list[tuple[int, dict[str, Any]]] = []
+    forecast_rows: list[_ForecastRow] = []
     for row_number, forecast in enumerate(forecasts, start=1):
         if type(forecast) is not dict:
             errors.append(f"Forecast row {row_number} must be an object")
@@ -288,9 +316,28 @@ def _forecast_field_errors(
                     f"Forecast row {row_number} optional field 'reasoning' must be "
                     "a string or null"
                 )
-        if len(errors) == error_count:
-            valid_forecasts.append((row_number, forecast))
-    return errors, valid_forecasts
+        source = forecast.get("source")
+        identifier = forecast.get("id")
+        resolution_date = forecast.get("resolution_date")
+        if (
+            type(source) is str
+            and source != ""
+            and type(identifier) is str
+            and identifier != ""
+            and "resolution_date" in forecast
+            and (resolution_date is None or type(resolution_date) is str)
+        ):
+            forecast_rows.append(
+                _ForecastRow(
+                    row_number=row_number,
+                    identity=_ForecastIdentity(
+                        question=_QuestionIdentity(source, identifier),
+                        resolution_date=resolution_date,
+                    ),
+                    counts_toward_coverage=len(errors) == error_count,
+                )
+            )
+    return errors, forecast_rows
 
 
 def _is_valid_probability(value: Any) -> bool:
@@ -408,17 +455,11 @@ def _render_coverage(compatibility: _CompatibilityResult) -> str:
         return ""
     return (
         "\n## Coverage\n\n"
-        f"- Market Questions: {compatibility.market_covered}/"
-        f"{compatibility.market_expected} "
-        f"({_coverage_percentage(compatibility.market_covered, compatibility.market_expected):.2f}%)\n"
-        f"- Dataset Questions: {compatibility.dataset_covered}/"
-        f"{compatibility.dataset_expected} "
-        f"({_coverage_percentage(compatibility.dataset_covered, compatibility.dataset_expected):.2f}%)\n"
+        f"- Market Questions: {compatibility.market.covered}/"
+        f"{compatibility.market.expected} ({compatibility.market.percentage:.2f}%)\n"
+        f"- Dataset Questions: {compatibility.dataset.covered}/"
+        f"{compatibility.dataset.expected} ({compatibility.dataset.percentage:.2f}%)\n"
     )
-
-
-def _coverage_percentage(covered: int, expected: int) -> float:
-    return 100.0 if expected == 0 else covered / expected * 100
 
 
 def _write_validation_artifact(artifact_path: Path, report: str) -> None:
@@ -442,7 +483,7 @@ def _read_json_object(path: Path, description: str) -> dict[str, Any]:
 
 
 def _compatibility_result(
-    forecasts: list[tuple[int, dict[str, Any]]],
+    forecasts: list[_ForecastRow],
     question_set: dict[str, Any],
     question_set_name: str,
 ) -> _CompatibilityResult:
@@ -469,10 +510,8 @@ def _compatibility_result(
                     "require string ids"
                 ],
                 warnings=[],
-                market_covered=0,
-                market_expected=0,
-                dataset_covered=0,
-                dataset_expected=0,
+                market=_Coverage(covered=0, expected=0),
+                dataset=_Coverage(covered=0, expected=0),
                 coverage_available=False,
             )
         if type(identifier) is not str or type(source) is not str:
@@ -480,89 +519,81 @@ def _compatibility_result(
                 "The cached Question Set contains invalid question identity metadata"
             )
         if resolution_dates == "N/A":
-            expected[_ForecastIdentity(source, identifier, None)] += 1
+            expected[
+                _ForecastIdentity(_QuestionIdentity(source, identifier), None)
+            ] += 1
         elif isinstance(resolution_dates, list):
             for resolution_date in resolution_dates:
                 if type(resolution_date) is not str:
                     raise ToolkitError(
                         "The cached Question Set has invalid resolution dates"
                     )
-                expected[_ForecastIdentity(source, identifier, resolution_date)] += 1
+                expected[
+                    _ForecastIdentity(
+                        _QuestionIdentity(source, identifier), resolution_date
+                    )
+                ] += 1
         else:
             raise ToolkitError("The cached Question Set has invalid resolution dates")
 
     actual = Counter[_ForecastIdentity]()
-    expected_questions = {
-        (identity.source, identity.identifier) for identity in expected
-    }
+    expected_questions = {identity.question for identity in expected}
     market_questions = {
-        (identity.source, identity.identifier)
+        identity.question for identity in expected if identity.resolution_date is None
+    }
+    dataset_questions = {
+        identity.question
         for identity in expected
-        if identity.resolution_date is None
+        if identity.resolution_date is not None
     }
     errors: list[str] = []
     rows_by_identity: dict[_ForecastIdentity, list[int]] = {}
-    for row_number, forecast in forecasts:
-        source = forecast.get("source")
-        identifier = forecast.get("id")
-        resolution_date = forecast.get("resolution_date")
-        if (
-            not isinstance(source, str)
-            or not isinstance(identifier, str)
-            or (resolution_date is not None and not isinstance(resolution_date, str))
-        ):
-            raise ToolkitError("The Forecast Set contains an invalid Forecast identity")
-        identity = _ForecastIdentity(
-            source=source,
-            identifier=identifier,
-            resolution_date=resolution_date,
-        )
-        actual[identity] += 1
-        rows_by_identity.setdefault(identity, []).append(row_number)
-        question_identity = (identity.source, identity.identifier)
-        if question_identity not in expected_questions:
+    for forecast in forecasts:
+        identity = forecast.identity
+        if forecast.counts_toward_coverage:
+            actual[identity] += 1
+        rows_by_identity.setdefault(identity, []).append(forecast.row_number)
+        if identity.question not in expected_questions:
             errors.append(
-                f"Forecast row {row_number} has unknown identity source "
-                f"{identity.source!r} and id {identity.identifier!r}"
+                f"Forecast row {forecast.row_number} has unknown identity source "
+                f"{identity.question.source!r} and id {identity.question.identifier!r}"
             )
+        elif identity in expected:
+            continue
         elif (
-            question_identity in market_questions
-            and identity.resolution_date is not None
+            identity.resolution_date is not None
+            and identity.question in market_questions
+            and identity.question not in dataset_questions
         ):
             errors.append(
-                f"Forecast row {row_number} field 'resolution_date' must be null for "
-                f"Market Question source {identity.source!r} and id "
-                f"{identity.identifier!r}; found {identity.resolution_date!r}"
+                f"Forecast row {forecast.row_number} field 'resolution_date' must be "
+                f"null for Market Question source {identity.question.source!r} and id "
+                f"{identity.question.identifier!r}; found "
+                f"{identity.rendered_resolution_date}"
             )
-        elif question_identity not in market_questions and identity not in expected:
+        else:
             requested_dates = ", ".join(
                 repr(expected_identity.resolution_date)
                 for expected_identity in expected
-                if (
-                    expected_identity.source,
-                    expected_identity.identifier,
-                )
-                == question_identity
+                if expected_identity.question == identity.question
+                and expected_identity.resolution_date is not None
             )
             errors.append(
-                f"Forecast row {row_number} field 'resolution_date' must be one of "
-                f"{requested_dates} for Dataset Question source {identity.source!r} "
-                f"and id {identity.identifier!r}; found {identity.resolution_date!r}"
+                f"Forecast row {forecast.row_number} field 'resolution_date' must be "
+                f"one of {requested_dates} for Dataset Question source "
+                f"{identity.question.source!r} and id "
+                f"{identity.question.identifier!r}; found "
+                f"{identity.rendered_resolution_date}"
             )
 
     for identity, row_numbers in rows_by_identity.items():
         if identity not in expected or len(row_numbers) == 1:
             continue
         rendered_rows = ", ".join(str(row_number) for row_number in row_numbers)
-        rendered_resolution_date = (
-            "null"
-            if identity.resolution_date is None
-            else repr(identity.resolution_date)
-        )
         errors.append(
             f"Forecast rows {rendered_rows} duplicate expected identity source "
-            f"{identity.source!r}, id {identity.identifier!r}, resolution_date "
-            f"{rendered_resolution_date}"
+            f"{identity.question.source!r}, id {identity.question.identifier!r}, "
+            f"resolution_date {identity.rendered_resolution_date}"
         )
 
     matched = expected & actual
@@ -574,17 +605,19 @@ def _compatibility_result(
     market_covered = sum(
         count for identity, count in matched.items() if identity.resolution_date is None
     )
-    dataset_covered = matched.total() - market_covered
-    dataset_expected = expected.total() - market_expected
-    for category, covered, expected_count in (
-        ("Market Question", market_covered, market_expected),
-        ("Dataset Question", dataset_covered, dataset_expected),
+    market_coverage = _Coverage(covered=market_covered, expected=market_expected)
+    dataset_coverage = _Coverage(
+        covered=matched.total() - market_covered,
+        expected=expected.total() - market_expected,
+    )
+    for category, coverage in (
+        ("Market Question", market_coverage),
+        ("Dataset Question", dataset_coverage),
     ):
-        if expected_count > 0 and covered * 100 < expected_count * 95:
+        if coverage.is_below_threshold:
             errors.append(
-                f"{category} Coverage is "
-                f"{_coverage_percentage(covered, expected_count):.2f}% "
-                f"({covered}/{expected_count}), below required 95%"
+                f"{category} Coverage is {coverage.percentage:.2f}% "
+                f"({coverage.covered}/{coverage.expected}), below required 95%"
             )
 
     warnings: list[str] = []
@@ -594,21 +627,15 @@ def _compatibility_result(
             if identity.resolution_date is None
             else "Dataset Question"
         )
-        rendered_resolution_date = (
-            "null"
-            if identity.resolution_date is None
-            else repr(identity.resolution_date)
-        )
         warnings.append(
-            f"Missing {category} Forecast for source {identity.source!r}, id "
-            f"{identity.identifier!r}, resolution_date {rendered_resolution_date}"
+            f"Missing {category} Forecast for source {identity.question.source!r}, id "
+            f"{identity.question.identifier!r}, resolution_date "
+            f"{identity.rendered_resolution_date}"
         )
 
     return _CompatibilityResult(
         errors=errors,
         warnings=warnings,
-        market_covered=market_covered,
-        market_expected=market_expected,
-        dataset_covered=dataset_covered,
-        dataset_expected=dataset_expected,
+        market=market_coverage,
+        dataset=dataset_coverage,
     )

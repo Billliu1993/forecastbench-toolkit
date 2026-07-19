@@ -71,6 +71,22 @@ def _cache_question_set(
     return question_set_path
 
 
+def _validate_forecasts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    forecasts: list[Any],
+    question_set: dict[str, Any] = QUESTION_SET,
+) -> forecastbench_toolkit.ValidationResult:
+    _cache_question_set(tmp_path, question_set)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    return forecastbench_toolkit.validate(forecast_set_path)
+
+
 def test_validates_complete_forecast_set_against_exact_cached_question_set(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -425,17 +441,9 @@ def test_unknown_forecast_identity_returns_row_specific_fail_finding(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
     forecasts[0]["source"] = "Manifold"
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
@@ -451,17 +459,9 @@ def test_market_question_requires_null_resolution_date(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
     forecasts[0]["resolution_date"] = "2026-07-26"
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
@@ -478,17 +478,9 @@ def test_dataset_question_requires_exact_requested_resolution_date(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
     forecasts[1]["resolution_date"] = "2026-07-27"
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
@@ -506,17 +498,9 @@ def test_duplicate_expected_forecast_identity_is_an_error(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     forecasts = [dict(forecast) for forecast in FORECAST_SET["forecasts"]]
     forecasts.append(dict(forecasts[0]) | {"forecast": 0.8})
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
@@ -532,16 +516,8 @@ def test_missing_dataset_forecast_is_reported_and_reduces_only_dataset_coverage(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     forecasts = [FORECAST_SET["forecasts"][0], FORECAST_SET["forecasts"][2]]
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     report = result.artifact_path.read_text(encoding="utf-8")
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
@@ -558,17 +534,9 @@ def test_only_structurally_valid_forecasts_count_toward_coverage(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _cache_question_set(tmp_path)
     invalid_market_forecast = FORECAST_SET["forecasts"][0] | {"forecast": "0.4"}
     forecasts = [invalid_market_forecast, FORECAST_SET["forecasts"][1]]
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": forecasts}),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
 
     report = result.artifact_path.read_text(encoding="utf-8")
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
@@ -598,15 +566,12 @@ def test_legacy_combination_identifier_returns_clear_unsupported_format_fail(
             }
         ]
     }
-    _cache_question_set(tmp_path, legacy_question_set)
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": []}),
-        encoding="utf-8",
+    result = _validate_forecasts(
+        monkeypatch,
+        tmp_path,
+        forecasts=[],
+        question_set=legacy_question_set,
     )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     assert (
@@ -641,7 +606,6 @@ def test_exact_95_percent_coverage_in_each_category_passes_with_all_missing_warn
         },
     ]
     question_set = QUESTION_SET | {"questions": [*market_questions, *dataset_questions]}
-    _cache_question_set(tmp_path, question_set)
     market_forecasts = [
         {
             "id": question["id"],
@@ -662,14 +626,12 @@ def test_exact_95_percent_coverage_in_each_category_passes_with_all_missing_warn
         for resolution_date in question["resolution_dates"]
     ]
     eligible_forecasts = [*market_forecasts[:-1], *dataset_forecasts[:-2]]
-    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(
-        json.dumps(FORECAST_SET | {"forecasts": eligible_forecasts}),
-        encoding="utf-8",
+    result = _validate_forecasts(
+        monkeypatch,
+        tmp_path,
+        eligible_forecasts,
+        question_set,
     )
-    monkeypatch.chdir(tmp_path)
-
-    result = forecastbench_toolkit.validate(forecast_set_path)
 
     report = result.artifact_path.read_text(encoding="utf-8")
     assert result.status is forecastbench_toolkit.ValidationStatus.PASS_WITH_WARNINGS
@@ -677,6 +639,87 @@ def test_exact_95_percent_coverage_in_each_category_passes_with_all_missing_warn
     assert "Dataset Questions: 38/40 (95.00%)" in report
     assert "## Errors" not in report
     assert report.count("Missing ") == 3
+
+
+def test_market_and_dataset_questions_may_share_source_and_identifier(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    shared_identity_question_set = QUESTION_SET | {
+        "questions": [
+            {
+                "id": "shared",
+                "source": "shared-source",
+                "resolution_dates": "N/A",
+            },
+            {
+                "id": "shared",
+                "source": "shared-source",
+                "resolution_dates": ["2026-08-18"],
+            },
+        ]
+    }
+    forecasts = [
+        {
+            "id": "shared",
+            "source": "shared-source",
+            "forecast": 0.4,
+            "resolution_date": None,
+        },
+        {
+            "id": "shared",
+            "source": "shared-source",
+            "forecast": 0.6,
+            "resolution_date": "2026-08-18",
+        },
+    ]
+    result = _validate_forecasts(
+        monkeypatch,
+        tmp_path,
+        forecasts,
+        shared_identity_question_set,
+    )
+
+    assert result.status is forecastbench_toolkit.ValidationStatus.PASS
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert "Market Questions: 1/1 (100.00%)" in report
+    assert "Dataset Questions: 1/1 (100.00%)" in report
+
+
+def test_structural_defects_do_not_suppress_identity_findings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    invalid_market = FORECAST_SET["forecasts"][0] | {"forecast": "0.4"}
+    duplicate_market = FORECAST_SET["forecasts"][0] | {"forecast": 0.8}
+    invalid_unknown = FORECAST_SET["forecasts"][0] | {
+        "id": "unknown",
+        "reasoning": [],
+    }
+    invalid_dataset_date = FORECAST_SET["forecasts"][1] | {
+        "forecast": "0.6",
+        "resolution_date": "2026-07-27",
+    }
+    forecasts = [
+        invalid_market,
+        duplicate_market,
+        invalid_unknown,
+        invalid_dataset_date,
+    ]
+    result = _validate_forecasts(monkeypatch, tmp_path, forecasts)
+
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
+    assert "Forecast row 1 field 'forecast' must be a finite JSON number" in report
+    assert (
+        "Forecast row 3 optional field 'reasoning' must be a string or null" in report
+    )
+    assert "Forecast row 4 field 'forecast' must be a finite JSON number" in report
+    assert "Forecast rows 1, 2 duplicate expected identity" in report
+    assert "Forecast row 3 has unknown identity" in report
+    assert "Forecast row 4 field 'resolution_date' must be one of" in report
+    assert "Market Questions: 1/1 (100.00%)" in report
+    assert "Dataset Questions: 0/2 (0.00%)" in report
 
 
 def test_unknown_top_level_and_forecast_fields_produce_warnings(
