@@ -1,0 +1,48 @@
+# ForecastBench Participation
+
+This context covers preparing artifacts for ForecastBench rounds and determining whether a forecast set is ready for submission.
+
+## Language
+
+**Question Set**:
+A round-specific collection of ForecastBench questions for which forecasts are requested.
+_Avoid_: Dataset, question dataset
+
+**Forecast Set**:
+The complete collection of a participant's forecasts for one Question Set, together with the participant and model identity used by ForecastBench.
+_Avoid_: Prediction file, forecast prediction file
+
+**Organization Slug**:
+The filename-safe representation of a Forecast Set's organization. It is lowercase, preserves letters, digits, and hyphens, replaces other character runs with `_`, and has no leading or trailing `_`.
+_Avoid_: Organization name
+
+**Forecast**:
+A probability assigned to one requested outcome in a Question Set. A Market Question has one Forecast; a Dataset Question has one Forecast for each requested resolution date.
+_Avoid_: Prediction
+
+**Market Question**:
+A binary ForecastBench question sourced from a forecasting platform and requiring one Forecast.
+
+**Dataset Question**:
+A binary ForecastBench question generated from a time series and requiring a Forecast for each resolution date listed in the Question Set.
+_Avoid_: Market Question, dataset row
+
+**Resolution Set**:
+ForecastBench's published record of resolution values associated with a Question Set.
+_Avoid_: Results file, resolved dataset
+
+**Submission Preflight**:
+An assessment of whether a Forecast Set conforms to its exact Question Set and satisfies ForecastBench's submission-readiness rules.
+_Avoid_: Schema validation
+
+**Coverage**:
+The proportion of requested Forecasts present in a Forecast Set, calculated separately for Market Questions and Dataset Questions. Each resolution date requested by a Dataset Question counts as a separate Forecast.
+_Avoid_: File coverage, percentage of questions mentioned
+
+**Validation Artifact**:
+A durable, human-readable record of a Submission Preflight's detailed findings and coverage, suitable for a forecaster or reviewer to reference.
+_Avoid_: Console output, log file
+
+**Forecast Workspace**:
+The current working directory in which a participant keeps Question Sets and prepares Forecast Sets. The toolkit operates on this directory regardless of where the toolkit itself is installed.
+_Avoid_: Toolkit repository, installation directory
