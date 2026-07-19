@@ -6,10 +6,14 @@ from ._download import (
     ToolkitError,
     download_question_set,
 )
+from ._validation import ValidationResult, ValidationStatus, validate
 
 __all__ = [
     "DownloadStatus",
     "QuestionSetDownload",
     "ToolkitError",
+    "ValidationResult",
+    "ValidationStatus",
     "download_question_set",
+    "validate",
 ]

@@ -3,16 +3,22 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 import forecastbench_toolkit as toolkit
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = _parser()
-    parser.parse_args(arguments)
+    options = parser.parse_args(arguments)
 
     try:
-        result = toolkit.download_question_set()
+        if options.command == "validate":
+            result = toolkit.validate(options.forecast_set)
+            print(result.status, result.artifact_path)
+            return 0
+        else:
+            result = toolkit.download_question_set()
     except toolkit.ToolkitError as error:
         print(f"ERROR {error}", file=sys.stderr)
         return 2
@@ -27,4 +33,6 @@ def _parser() -> argparse.ArgumentParser:
     download = commands.add_parser("download")
     artifacts = download.add_subparsers(dest="artifact", required=True)
     artifacts.add_parser("question")
+    validate = commands.add_parser("validate")
+    validate.add_argument("forecast_set", type=Path)
     return parser
