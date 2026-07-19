@@ -86,9 +86,6 @@ def download_question_set(
     forecast_due_date: date | None = None,
 ) -> QuestionSetDownload:
     """Download a Question Set into the current Forecast Workspace."""
-    if forecast_due_date is not None:
-        raise ToolkitError("Historical Question Set downloads are not yet supported")
-
     try:
         workspace = Path.cwd()
     except OSError as error:
@@ -96,17 +93,20 @@ def download_question_set(
             "Could not determine the current Forecast Workspace"
         ) from error
 
-    latest_pointer = _source.get_latest_question_set_name()
-    canonical_name = _verified_latest_pointer(latest_pointer)
+    if forecast_due_date is None:
+        latest_pointer = _source.get_latest_question_set_name()
+        canonical_name = _verified_latest_pointer(latest_pointer)
+    else:
+        canonical_name = f"{forecast_due_date.isoformat()}-llm.json"
     content = _source.download_question_set(canonical_name)
     embedded_name = _verified_canonical_name(content)
     if embedded_name != canonical_name:
         raise ToolkitError(
-            "The downloaded Question Set identity does not match the latest pointer"
+            "The downloaded Question Set identity does not match the requested round"
         )
     destination = workspace / _QUESTION_SET_STORE / canonical_name
-    _install_atomically(content, destination)
-    return QuestionSetDownload(DownloadStatus.DOWNLOADED, destination)
+    status = _install_atomically(content, destination)
+    return QuestionSetDownload(status, destination)
 
 
 def _verified_latest_pointer(content: bytes) -> str:
@@ -175,9 +175,20 @@ def _reject_non_standard_constant(value: str) -> object:
     raise ValueError(f"Non-standard JSON constant: {value}")
 
 
-def _install_atomically(content: bytes, destination: Path) -> None:
+def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
     temporary_path: Path | None = None
     try:
+        try:
+            existing_content = destination.read_bytes()
+        except FileNotFoundError:
+            pass
+        else:
+            if existing_content == content:
+                return DownloadStatus.ALREADY_PRESENT
+            raise ToolkitError(
+                f"A Question Set already exists with different content at {destination}"
+            )
+
         destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
             dir=destination.parent,
@@ -190,6 +201,7 @@ def _install_atomically(content: bytes, destination: Path) -> None:
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
         os.replace(temporary_path, destination)
+        return DownloadStatus.DOWNLOADED
     except OSError as error:
         raise ToolkitError(
             f"Could not install the Question Set at {destination}"

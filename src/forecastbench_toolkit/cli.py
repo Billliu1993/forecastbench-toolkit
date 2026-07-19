@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 import forecastbench_toolkit as toolkit
@@ -18,7 +19,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             print(result.status, result.artifact_path)
             return 0
         else:
-            result = toolkit.download_question_set()
+            result = toolkit.download_question_set(options.forecast_due_date)
     except toolkit.ToolkitError as error:
         print(f"ERROR {error}", file=sys.stderr)
         return 2
@@ -32,7 +33,18 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     download = commands.add_parser("download")
     artifacts = download.add_subparsers(dest="artifact", required=True)
-    artifacts.add_parser("question")
+    question = artifacts.add_parser("question")
+    question.add_argument("--date", dest="forecast_due_date", type=_forecast_due_date)
     validate = commands.add_parser("validate")
     validate.add_argument("forecast_set", type=Path)
     return parser
+
+
+def _forecast_due_date(value: str) -> date:
+    try:
+        forecast_due_date = date.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("date must use YYYY-MM-DD syntax") from error
+    if forecast_due_date.isoformat() != value:
+        raise argparse.ArgumentTypeError("date must use YYYY-MM-DD syntax")
+    return forecast_due_date

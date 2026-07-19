@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,10 @@ def test_download_question_prints_status_and_path(
 ) -> None:
     question_set_path = tmp_path / "2026-07-19-llm.json"
 
-    def download_question_set() -> forecastbench_toolkit.QuestionSetDownload:
+    def download_question_set(
+        forecast_due_date: date | None = None,
+    ) -> forecastbench_toolkit.QuestionSetDownload:
+        assert forecast_due_date is None
         return forecastbench_toolkit.QuestionSetDownload(
             forecastbench_toolkit.DownloadStatus.DOWNLOADED,
             question_set_path,
@@ -33,11 +37,84 @@ def test_download_question_prints_status_and_path(
     assert capsys.readouterr().out == f"DOWNLOADED {question_set_path}\n"
 
 
+def test_download_question_accepts_historical_forecast_due_date(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    question_set_path = tmp_path / "2024-03-15-llm.json"
+    requested_dates: list[date | None] = []
+
+    def download_question_set(
+        forecast_due_date: date | None = None,
+    ) -> forecastbench_toolkit.QuestionSetDownload:
+        requested_dates.append(forecast_due_date)
+        return forecastbench_toolkit.QuestionSetDownload(
+            forecastbench_toolkit.DownloadStatus.DOWNLOADED,
+            question_set_path,
+        )
+
+    monkeypatch.setattr(
+        forecastbench_toolkit,
+        "download_question_set",
+        download_question_set,
+    )
+
+    exit_code = cli.main(["download", "question", "--date", "2024-03-15"])
+
+    assert exit_code == 0
+    assert requested_dates == [date(2024, 3, 15)]
+    assert capsys.readouterr().out == f"DOWNLOADED {question_set_path}\n"
+
+
+@pytest.mark.parametrize("value", ["not-a-date", "20240315", "2024-02-30"])
+def test_download_question_rejects_invalid_date_syntax(
+    value: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        cli.main(["download", "question", "--date", value])
+
+    assert error.value.code == 2
+    assert "date must use YYYY-MM-DD syntax" in capsys.readouterr().err
+
+
+def test_download_question_reports_already_present_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    question_set_path = tmp_path / "2026-07-19-llm.json"
+
+    def download_question_set(
+        forecast_due_date: date | None = None,
+    ) -> forecastbench_toolkit.QuestionSetDownload:
+        assert forecast_due_date is None
+        return forecastbench_toolkit.QuestionSetDownload(
+            forecastbench_toolkit.DownloadStatus.ALREADY_PRESENT,
+            question_set_path,
+        )
+
+    monkeypatch.setattr(
+        forecastbench_toolkit,
+        "download_question_set",
+        download_question_set,
+    )
+
+    exit_code = cli.main(["download", "question"])
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == f"ALREADY_PRESENT {question_set_path}\n"
+
+
 def test_download_question_reports_operational_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def fail_download() -> forecastbench_toolkit.QuestionSetDownload:
+    def fail_download(
+        forecast_due_date: date | None = None,
+    ) -> forecastbench_toolkit.QuestionSetDownload:
+        assert forecast_due_date is None
         raise forecastbench_toolkit.ToolkitError("GitHub is unavailable")
 
     monkeypatch.setattr(
