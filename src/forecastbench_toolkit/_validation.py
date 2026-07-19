@@ -173,9 +173,7 @@ def validate(path: str | Path) -> ValidationResult:
         f"Forecast Set: {forecast_set_path}\n\n"
         f"Question Set: {question_set_path}\n"
     )
-    if warnings:
-        rendered_warnings = "".join(f"- {warning}\n" for warning in warnings)
-        report += f"\n## Warnings\n\n{rendered_warnings}"
+    report += _render_findings("Warnings", warnings)
     _write_validation_artifact(artifact_path, report)
     return ValidationResult(status, artifact_path)
 
@@ -265,11 +263,7 @@ def _forecast_field_errors(forecasts: list[Any]) -> list[str]:
                 )
         if "forecast" in forecast:
             probability = forecast["forecast"]
-            if (
-                type(probability) not in {int, float}
-                or not math.isfinite(probability)
-                or not 0 <= probability <= 1
-            ):
+            if not _is_valid_probability(probability):
                 errors.append(
                     f"Forecast row {row_number} field 'forecast' must be a finite "
                     "JSON number in [0,1]"
@@ -282,6 +276,14 @@ def _forecast_field_errors(forecasts: list[Any]) -> list[str]:
                     "a string or null"
                 )
     return errors
+
+
+def _is_valid_probability(value: Any) -> bool:
+    if type(value) is int:
+        return 0 <= value <= 1
+    if type(value) is float:
+        return math.isfinite(value) and 0 <= value <= 1
+    return False
 
 
 def _unknown_field_warnings(forecast_set: dict[str, Any]) -> list[str]:
@@ -365,19 +367,22 @@ def _write_failure_result(
 ) -> ValidationResult:
     if isinstance(error_messages, str):
         error_messages = [error_messages]
-    rendered_errors = "".join(f"- {message}\n" for message in error_messages)
     report = (
         "# ForecastBench Submission Preflight\n\n"
         "Status: FAIL\n\n"
-        f"Forecast Set: {forecast_set_path}\n\n"
-        "## Errors\n\n"
-        f"{rendered_errors}"
+        f"Forecast Set: {forecast_set_path}\n"
     )
-    if warnings:
-        rendered_warnings = "".join(f"- {warning}\n" for warning in warnings)
-        report += f"\n## Warnings\n\n{rendered_warnings}"
+    report += _render_findings("Errors", error_messages)
+    report += _render_findings("Warnings", warnings or [])
     _write_validation_artifact(artifact_path, report)
     return ValidationResult(ValidationStatus.FAIL, artifact_path)
+
+
+def _render_findings(heading: str, messages: list[str]) -> str:
+    if not messages:
+        return ""
+    rendered_messages = "".join(f"- {message}\n" for message in messages)
+    return f"\n## {heading}\n\n{rendered_messages}"
 
 
 def _write_validation_artifact(artifact_path: Path, report: str) -> None:

@@ -290,7 +290,10 @@ def test_forecast_rows_are_objects_with_all_required_fields(
         assert f"Forecast row 2 required field '{field}' is missing" in report
 
 
-@pytest.mark.parametrize("probability", [True, False, "0.4", None, [], -0.01, 1.01])
+@pytest.mark.parametrize(
+    "probability",
+    [True, False, "0.4", None, [], -0.01, 1.01, 10**400],
+)
 def test_probabilities_require_exact_json_numbers_in_the_closed_unit_interval(
     probability: object,
     monkeypatch: pytest.MonkeyPatch,
