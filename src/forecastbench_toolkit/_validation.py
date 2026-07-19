@@ -7,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ._download import ToolkitError
+from ._errors import ToolkitError
 
 _QUESTION_SET_STORE = Path(".forecastbench/datasets/question_sets")
 _VALIDATION_STORE = Path(".forecastbench/validation")
@@ -23,6 +23,13 @@ class ValidationStatus(StrEnum):
 class ValidationResult:
     status: ValidationStatus
     artifact_path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _ForecastIdentity:
+    source: str
+    identifier: str
+    resolution_date: str | None
 
 
 def validate(path: str | Path) -> ValidationResult:
@@ -42,7 +49,24 @@ def validate(path: str | Path) -> ValidationResult:
     question_set_name = forecast_set.get("question_set")
     if not isinstance(question_set_name, str):
         raise ToolkitError("The Forecast Set does not name a Question Set")
-    question_set_path = workspace / _QUESTION_SET_STORE / question_set_name
+    question_set_store = workspace / _QUESTION_SET_STORE
+    question_set_component = Path(question_set_name)
+    if (
+        question_set_name in {"", ".", ".."}
+        or question_set_component.name != question_set_name
+    ):
+        raise ToolkitError("The Forecast Set must name a cached Question Set filename")
+    question_set_path = question_set_store / question_set_component
+    try:
+        contained_in_store = question_set_path.resolve().is_relative_to(
+            question_set_store.resolve()
+        )
+    except (OSError, RuntimeError) as error:
+        raise ToolkitError(
+            f"Could not locate the cached Question Set at {question_set_path}"
+        ) from error
+    if not contained_in_store:
+        raise ToolkitError("The Forecast Set must name a cached Question Set filename")
     question_set = _read_json_object(question_set_path, "Question Set")
 
     _verify_complete_compatibility(forecast_set, question_set, question_set_name)
@@ -86,7 +110,7 @@ def _verify_complete_compatibility(
             "The cached Question Set identity does not match its filename"
         )
 
-    expected = Counter[tuple[object, object, object]]()
+    expected = Counter[_ForecastIdentity]()
     questions = question_set.get("questions")
     if not isinstance(questions, list):
         raise ToolkitError("The cached Question Set has invalid questions metadata")
@@ -97,24 +121,24 @@ def _verify_complete_compatibility(
         source = question.get("source")
         resolution_dates = question.get("resolution_dates")
         if resolution_dates == "N/A":
-            expected[(source, identifier, None)] += 1
+            expected[_ForecastIdentity(source, identifier, None)] += 1
         elif isinstance(resolution_dates, list):
             for resolution_date in resolution_dates:
-                expected[(source, identifier, resolution_date)] += 1
+                expected[_ForecastIdentity(source, identifier, resolution_date)] += 1
         else:
             raise ToolkitError("The cached Question Set has invalid resolution dates")
 
-    actual = Counter[tuple[object, object, object]]()
+    actual = Counter[_ForecastIdentity]()
     forecasts = forecast_set.get("forecasts")
     if not isinstance(forecasts, list):
         raise ToolkitError("The Forecast Set has invalid forecasts metadata")
     for forecast in forecasts:
         if not isinstance(forecast, dict):
             raise ToolkitError("The Forecast Set contains an invalid Forecast")
-        identity = (
-            forecast.get("source"),
-            forecast.get("id"),
-            forecast.get("resolution_date"),
+        identity = _ForecastIdentity(
+            source=forecast.get("source"),
+            identifier=forecast.get("id"),
+            resolution_date=forecast.get("resolution_date"),
         )
         actual[identity] += 1
 

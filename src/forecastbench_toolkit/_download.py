@@ -12,6 +12,8 @@ from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from ._errors import ToolkitError
+
 _QUESTION_SET_BASE_URL = (
     "https://raw.githubusercontent.com/forecastingresearch/"
     "forecastbench-datasets/main/datasets/question_sets/"
@@ -21,10 +23,6 @@ _QUESTION_SET_STORE = Path(".forecastbench/datasets/question_sets")
 _INVALID_LATEST_POINTER = (
     "The GitHub latest pointer does not identify a canonical Question Set"
 )
-
-
-class ToolkitError(Exception):
-    """An operational failure while running the toolkit."""
 
 
 class DownloadStatus(StrEnum):

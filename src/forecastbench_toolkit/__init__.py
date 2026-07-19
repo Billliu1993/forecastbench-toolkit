@@ -3,9 +3,9 @@ from __future__ import annotations
 from ._download import (
     DownloadStatus,
     QuestionSetDownload,
-    ToolkitError,
     download_question_set,
 )
+from ._errors import ToolkitError
 from ._validation import ValidationResult, ValidationStatus, validate
 
 __all__ = [
