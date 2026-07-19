@@ -139,3 +139,16 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. It does not download Resolution Sets, generate Forecasts, score results, upload submissions, manage credentials, or modify `.gitignore`.
 
 The public Python interface is intentionally limited to `download_question_set`, `validate`, their result and status values (`QuestionSetDownload`, `DownloadStatus`, `ValidationResult`, and `ValidationStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
+
+## Development
+
+The repository uses `uv` and a small Makefile for the common developer and coding-agent workflows:
+
+| Command | Purpose |
+| --- | --- |
+| `make check` | Run Ruff linting, Ruff format verification, and `ty` type checking. |
+| `make fix` | Apply safe Ruff fixes and formatting, then run `make check`. |
+| `make test` | Run `make check`, then the full pytest suite. |
+| `make build` | Run `make test`, then build the source distribution and wheel. |
+
+The dependencies deliberately enforce `build → test → check`, so a build cannot proceed after failed linting, formatting, type checking, or tests.

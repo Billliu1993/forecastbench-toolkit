@@ -11,6 +11,13 @@
 - Format commit messages according to [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) using `<type>[optional scope]: <description>`.
 - Update this file as real conventions, commands, or test workflows emerge.
 
+## Common Commands
+
+- `make check` runs Ruff linting, Ruff format verification, and `ty` type checking.
+- `make fix` applies safe Ruff fixes and formatting, then runs `make check`.
+- `make test` runs `make check` before the full pytest suite.
+- `make build` runs `make test` before building the source distribution and wheel.
+
 ## Documentation Style
 
 - Write each prose paragraph or list item on a single physical line; do not hard-wrap sentences to a fixed column.
