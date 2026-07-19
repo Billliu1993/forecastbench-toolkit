@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import dataclass
+from datetime import date
+from enum import StrEnum
+from http.client import HTTPException
+from pathlib import Path
+from typing import Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+_QUESTION_SET_BASE_URL = (
+    "https://raw.githubusercontent.com/forecastingresearch/"
+    "forecastbench-datasets/main/datasets/question_sets/"
+)
+_LATEST_QUESTION_SET_URL = f"{_QUESTION_SET_BASE_URL}latest-llm.json"
+_QUESTION_SET_STORE = Path(".forecastbench/datasets/question_sets")
+_INVALID_LATEST_POINTER = (
+    "The GitHub latest pointer does not identify a canonical Question Set"
+)
+
+
+class ToolkitError(Exception):
+    """An operational failure while running the toolkit."""
+
+
+class DownloadStatus(StrEnum):
+    DOWNLOADED = "DOWNLOADED"
+    ALREADY_PRESENT = "ALREADY_PRESENT"
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionSetDownload:
+    status: DownloadStatus
+    path: Path
+
+
+class _QuestionSetSource(Protocol):
+    def get_latest_question_set_name(self) -> bytes: ...
+
+    def download_question_set(self, canonical_name: str) -> bytes: ...
+
+
+class _GitHubQuestionSetSource:
+    def get_latest_question_set_name(self) -> bytes:
+        return self._download(
+            _LATEST_QUESTION_SET_URL,
+            description="the latest Question Set pointer",
+        )
+
+    def download_question_set(self, canonical_name: str) -> bytes:
+        return self._download(
+            f"{_QUESTION_SET_BASE_URL}{canonical_name}",
+            description=f"Question Set {canonical_name}",
+        )
+
+    def _download(self, url: str, *, description: str) -> bytes:
+        request = Request(url, headers={"User-Agent": "forecastbench-toolkit/0.1.0"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                if response.status != 200:
+                    raise ToolkitError(
+                        f"GitHub returned HTTP {response.status} while downloading "
+                        f"{description}"
+                    )
+                return response.read()
+        except ToolkitError:
+            raise
+        except HTTPError as error:
+            raise ToolkitError(
+                f"GitHub returned HTTP {error.code} while downloading {description}"
+            ) from error
+        except (HTTPException, URLError, OSError) as error:
+            raise ToolkitError(
+                f"Could not download {description} from GitHub"
+            ) from error
+
+
+_source: _QuestionSetSource = _GitHubQuestionSetSource()
+
+
+def download_question_set(
+    forecast_due_date: date | None = None,
+) -> QuestionSetDownload:
+    """Download a Question Set into the current Forecast Workspace."""
+    if forecast_due_date is not None:
+        raise ToolkitError("Historical Question Set downloads are not yet supported")
+
+    try:
+        workspace = Path.cwd()
+    except OSError as error:
+        raise ToolkitError(
+            "Could not determine the current Forecast Workspace"
+        ) from error
+
+    latest_pointer = _source.get_latest_question_set_name()
+    canonical_name = _verified_latest_pointer(latest_pointer)
+    content = _source.download_question_set(canonical_name)
+    embedded_name = _verified_canonical_name(content)
+    if embedded_name != canonical_name:
+        raise ToolkitError(
+            "The downloaded Question Set identity does not match the latest pointer"
+        )
+    destination = workspace / _QUESTION_SET_STORE / canonical_name
+    _install_atomically(content, destination)
+    return QuestionSetDownload(DownloadStatus.DOWNLOADED, destination)
+
+
+def _verified_latest_pointer(content: bytes) -> str:
+    suffix = "-llm.json"
+    try:
+        canonical_name = content.decode("utf-8").strip()
+        forecast_due_date = canonical_name.removesuffix(suffix)
+        parsed_due_date = date.fromisoformat(forecast_due_date)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ToolkitError(_INVALID_LATEST_POINTER) from error
+    if (
+        not canonical_name.endswith(suffix)
+        or not forecast_due_date
+        or parsed_due_date.isoformat() != forecast_due_date
+        or canonical_name != f"{forecast_due_date}{suffix}"
+    ):
+        raise ToolkitError(_INVALID_LATEST_POINTER)
+    return canonical_name
+
+
+def _verified_canonical_name(content: bytes) -> str:
+    try:
+        document = json.loads(content, parse_constant=_reject_non_standard_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise ToolkitError(
+            "The downloaded Question Set is not readable JSON"
+        ) from error
+
+    if not isinstance(document, dict):
+        raise ToolkitError("The downloaded Question Set must be a JSON object")
+
+    forecast_due_date = document.get("forecast_due_date")
+    question_set = document.get("question_set")
+    questions = document.get("questions")
+    if not isinstance(forecast_due_date, str) or not forecast_due_date:
+        raise ToolkitError(
+            "The downloaded Question Set has invalid forecast_due_date metadata"
+        )
+    if not isinstance(question_set, str) or not question_set:
+        raise ToolkitError(
+            "The downloaded Question Set has invalid question_set metadata"
+        )
+    if not isinstance(questions, list):
+        raise ToolkitError("The downloaded Question Set has invalid questions metadata")
+
+    try:
+        parsed_due_date = date.fromisoformat(forecast_due_date)
+    except ValueError as error:
+        raise ToolkitError(
+            "The downloaded Question Set has an invalid forecast due date"
+        ) from error
+    if parsed_due_date.isoformat() != forecast_due_date:
+        raise ToolkitError(
+            "The downloaded Question Set has a non-canonical forecast due date"
+        )
+
+    expected_name = f"{forecast_due_date}-llm.json"
+    if question_set != expected_name:
+        raise ToolkitError(
+            "The downloaded Question Set metadata does not identify its canonical filename"
+        )
+    return expected_name
+
+
+def _reject_non_standard_constant(value: str) -> object:
+    raise ValueError(f"Non-standard JSON constant: {value}")
+
+
+def _install_atomically(content: bytes, destination: Path) -> None:
+    temporary_path: Path | None = None
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+        )
+        temporary_path = Path(temporary_name)
+        with os.fdopen(descriptor, "wb") as temporary_file:
+            temporary_file.write(content)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, destination)
+    except OSError as error:
+        raise ToolkitError(
+            f"Could not install the Question Set at {destination}"
+        ) from error
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
