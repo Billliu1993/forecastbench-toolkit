@@ -536,7 +536,7 @@ def _compatibility_result(
         else:
             raise ToolkitError("The cached Question Set has invalid resolution dates")
 
-    actual = Counter[_ForecastIdentity]()
+    coverage_eligible = Counter[_ForecastIdentity]()
     expected_questions = {identity.question for identity in expected}
     market_questions = {
         identity.question for identity in expected if identity.resolution_date is None
@@ -551,7 +551,7 @@ def _compatibility_result(
     for forecast in forecasts:
         identity = forecast.identity
         if forecast.counts_toward_coverage:
-            actual[identity] += 1
+            coverage_eligible[identity] += 1
         rows_by_identity.setdefault(identity, []).append(forecast.row_number)
         if identity.question not in expected_questions:
             errors.append(
@@ -596,7 +596,7 @@ def _compatibility_result(
             f"resolution_date {identity.rendered_resolution_date}"
         )
 
-    matched = expected & actual
+    matched = expected & coverage_eligible
     market_expected = sum(
         count
         for identity, count in expected.items()
@@ -621,7 +621,7 @@ def _compatibility_result(
             )
 
     warnings: list[str] = []
-    for identity in (expected - actual).elements():
+    for identity in (expected - coverage_eligible).elements():
         category = (
             "Market Question"
             if identity.resolution_date is None
