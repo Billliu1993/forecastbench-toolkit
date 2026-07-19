@@ -176,17 +176,6 @@ def _reject_non_standard_constant(value: str) -> object:
 def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
     temporary_path: Path | None = None
     try:
-        try:
-            existing_content = destination.read_bytes()
-        except FileNotFoundError:
-            pass
-        else:
-            if existing_content == content:
-                return DownloadStatus.ALREADY_PRESENT
-            raise ToolkitError(
-                f"A Question Set already exists with different content at {destination}"
-            )
-
         destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
             dir=destination.parent,
@@ -198,8 +187,28 @@ def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
             temporary_file.write(content)
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, destination)
-        return DownloadStatus.DOWNLOADED
+        while True:
+            try:
+                os.link(temporary_path, destination)
+            except FileExistsError:
+                try:
+                    existing_content = destination.read_bytes()
+                except FileNotFoundError as error:
+                    try:
+                        destination.lstat()
+                    except FileNotFoundError:
+                        continue
+                    raise ToolkitError(
+                        f"Could not install the Question Set at {destination}"
+                    ) from error
+                if existing_content == content:
+                    return DownloadStatus.ALREADY_PRESENT
+                raise ToolkitError(
+                    "A Question Set already exists with different content at "
+                    f"{destination}"
+                )
+            else:
+                return DownloadStatus.DOWNLOADED
     except OSError as error:
         raise ToolkitError(
             f"Could not install the Question Set at {destination}"

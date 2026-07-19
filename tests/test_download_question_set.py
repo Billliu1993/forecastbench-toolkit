@@ -18,6 +18,16 @@ QUESTION_SET = b"""{
 """
 
 
+def _question_set_path(workspace: Path) -> Path:
+    return (
+        workspace
+        / ".forecastbench"
+        / "datasets"
+        / "question_sets"
+        / "2026-07-19-llm.json"
+    )
+
+
 class FakeGitHubSource:
     def __init__(
         self,
@@ -66,13 +76,7 @@ def test_downloads_latest_question_set_to_current_forecast_workspace(
 
     result = forecastbench_toolkit.download_question_set()
 
-    expected_path = (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "question_sets"
-        / "2026-07-19-llm.json"
-    )
+    expected_path = _question_set_path(tmp_path)
     assert result.status is DownloadStatus.DOWNLOADED
     assert result.path == expected_path
     assert expected_path.read_bytes() == QUESTION_SET
@@ -89,13 +93,7 @@ def test_downloads_historical_question_set_for_requested_forecast_due_date(
 
     result = forecastbench_toolkit.download_question_set(date(2026, 7, 19))
 
-    expected_path = (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "question_sets"
-        / "2026-07-19-llm.json"
-    )
+    expected_path = _question_set_path(tmp_path)
     assert result.status is DownloadStatus.DOWNLOADED
     assert result.path == expected_path
     assert expected_path.read_bytes() == QUESTION_SET
@@ -142,13 +140,7 @@ def test_identical_question_set_is_already_present_without_rewriting(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    destination = (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "question_sets"
-        / "2026-07-19-llm.json"
-    )
+    destination = _question_set_path(tmp_path)
     destination.parent.mkdir(parents=True)
     destination.write_bytes(QUESTION_SET)
     original_stat = destination.stat()
@@ -169,13 +161,7 @@ def test_conflicting_question_set_is_preserved(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    destination = (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "question_sets"
-        / "2026-07-19-llm.json"
-    )
+    destination = _question_set_path(tmp_path)
     conflicting_content = b"locally modified Question Set"
     destination.parent.mkdir(parents=True)
     destination.write_bytes(conflicting_content)
@@ -286,13 +272,7 @@ def test_filesystem_failure_preserves_existing_destination(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    destination = (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "question_sets"
-        / "2026-07-19-llm.json"
-    )
+    destination = _question_set_path(tmp_path)
     destination.mkdir(parents=True)
     marker = destination / "existing-content"
     marker.write_bytes(b"preserve me")
@@ -306,6 +286,45 @@ def test_filesystem_failure_preserves_existing_destination(
     assert marker.read_bytes() == b"preserve me"
 
 
+def test_destination_created_during_install_is_not_overwritten(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    destination = _question_set_path(tmp_path)
+    competing_content = b"Question Set installed by another process"
+    real_mkstemp = _download.tempfile.mkstemp
+
+    def create_temporary_file_after_competing_install(
+        *,
+        dir: Path,
+        prefix: str,
+        suffix: str,
+    ) -> tuple[int, str]:
+        descriptor, temporary_name = real_mkstemp(
+            dir=dir,
+            prefix=prefix,
+            suffix=suffix,
+        )
+        destination.write_bytes(competing_content)
+        return descriptor, temporary_name
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_download, "_source", FakeGitHubSource(QUESTION_SET))
+    monkeypatch.setattr(
+        _download.tempfile,
+        "mkstemp",
+        create_temporary_file_after_competing_install,
+    )
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match="already exists with different content",
+    ):
+        forecastbench_toolkit.download_question_set()
+
+    assert destination.read_bytes() == competing_content
+
+
 def test_atomic_install_failure_leaves_no_partial_question_set(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -313,10 +332,10 @@ def test_atomic_install_failure_leaves_no_partial_question_set(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(_download, "_source", FakeGitHubSource(QUESTION_SET))
 
-    def fail_replace(source: os.PathLike[str], destination: os.PathLike[str]) -> None:
+    def fail_publish(source: os.PathLike[str], destination: os.PathLike[str]) -> None:
         raise OSError("simulated interrupted install")
 
-    monkeypatch.setattr(_download.os, "replace", fail_replace)
+    monkeypatch.setattr(_download.os, "link", fail_publish)
 
     with pytest.raises(forecastbench_toolkit.ToolkitError, match="Could not install"):
         forecastbench_toolkit.download_question_set()
