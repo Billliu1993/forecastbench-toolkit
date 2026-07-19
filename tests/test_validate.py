@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -114,12 +116,28 @@ def test_validates_complete_forecast_set_against_exact_cached_question_set(
     )
     assert artifact_path.read_text(encoding="utf-8") == (
         "# ForecastBench Submission Preflight\n\n"
-        "Status: PASS\n\n"
-        f"Forecast Set: {forecast_set_path}\n\n"
-        f"Question Set: {question_set_path}\n\n"
+        "Status: PASS\n"
+        "Toolkit Version: 0.1.0\n\n"
+        "## Inputs\n\n"
+        f"- Forecast Set Path: {forecast_set_path}\n"
+        f"- Forecast Set SHA-256: `{hashlib.sha256(original_forecast).hexdigest()}`\n"
+        f"- Question Set Path: {question_set_path}\n"
+        f"- Question Set SHA-256: `{hashlib.sha256(original_question_set).hexdigest()}`\n\n"
+        "## Checks\n\n"
+        "- Header: PASS\n"
+        "- Filename: PASS\n"
+        "- Forecast rows: PASS\n"
+        "- Question Set compatibility: PASS\n\n"
         "## Coverage\n\n"
         "- Market Questions: 1/1 (100.00%)\n"
-        "- Dataset Questions: 2/2 (100.00%)\n"
+        "- Dataset Questions: 2/2 (100.00%)\n\n"
+        "## Errors\n\n"
+        "- None.\n\n"
+        "## Warnings\n\n"
+        "- None.\n"
+    )
+    assert "Multiple requested dates are separate Forecasts." not in (
+        artifact_path.read_text(encoding="utf-8")
     )
     assert forecast_set_path.read_bytes() == original_forecast
     assert question_set_path.read_bytes() == original_question_set
@@ -177,7 +195,29 @@ def test_malformed_forecast_set_returns_fail_artifact_without_rewriting_input(
         / "validation"
         / "2026-07-19.acme_inc.1.validation.md"
     )
-    assert "malformed JSON" in result.artifact_path.read_text(encoding="utf-8")
+    report = result.artifact_path.read_text(encoding="utf-8")
+    assert f"- Forecast Set Path: {forecast_set_path}" in report
+    assert (
+        f"- Forecast Set SHA-256: `{hashlib.sha256(malformed_content).hexdigest()}`"
+        in report
+    )
+    assert "- Question Set Path: unavailable" in report
+    assert "- Question Set SHA-256: unavailable" in report
+    assert "- Header: SKIPPED — Forecast Set JSON could not be parsed" in report
+    assert "- Filename: SKIPPED — Forecast Set header was unavailable" in report
+    assert "- Forecast rows: SKIPPED — Forecast Set header was unavailable" in report
+    assert (
+        "- Question Set compatibility: SKIPPED — Question Set was unavailable" in report
+    )
+    assert (
+        "- Market Questions: SKIPPED — Question Set compatibility was not run" in report
+    )
+    assert (
+        "- Dataset Questions: SKIPPED — Question Set compatibility was not run"
+        in report
+    )
+    assert "## Errors\n\n- The Forecast Set contains malformed JSON" in report
+    assert "## Warnings\n\n- None." in report
     assert forecast_set_path.read_bytes() == malformed_content
 
 
@@ -508,6 +548,7 @@ def test_duplicate_expected_forecast_identity_is_an_error(
         "Forecast rows 1, 4 duplicate expected identity source 'manifold', id "
         "'market-1', resolution_date null" in report
     )
+    assert "[pointer: rows 1, 4; fields 'source', 'id', 'resolution_date']" in report
     assert "Market Questions: 1/1 (100.00%)" in report
     assert "Dataset Questions: 2/2 (100.00%)" in report
 
@@ -528,6 +569,7 @@ def test_missing_dataset_forecast_is_reported_and_reduces_only_dataset_coverage(
         "Missing Dataset Question Forecast for source 'yfinance', id 'DATA', "
         "resolution_date '2026-07-26'" in report
     )
+    assert "[pointer: row missing; fields 'source', 'id', 'resolution_date']" in report
 
 
 def test_only_structurally_valid_forecasts_count_toward_coverage(
@@ -577,6 +619,10 @@ def test_legacy_combination_identifier_returns_clear_unsupported_format_fail(
     assert (
         "Question Set question 1 uses an unsupported legacy combination identifier; "
         "current Forecast identities require string ids"
+        in result.artifact_path.read_text(encoding="utf-8")
+    )
+    assert (
+        "- Market Questions: SKIPPED — Question Set format does not support Coverage"
         in result.artifact_path.read_text(encoding="utf-8")
     )
 
@@ -637,7 +683,7 @@ def test_exact_95_percent_coverage_in_each_category_passes_with_all_missing_warn
     assert result.status is forecastbench_toolkit.ValidationStatus.PASS_WITH_WARNINGS
     assert "Market Questions: 19/20 (95.00%)" in report
     assert "Dataset Questions: 38/40 (95.00%)" in report
-    assert "## Errors" not in report
+    assert "## Errors\n\n- None." in report
     assert report.count("Missing ") == 3
 
 
@@ -717,6 +763,8 @@ def test_structural_defects_do_not_suppress_identity_findings(
     assert "Forecast row 4 field 'forecast' must be a finite JSON number" in report
     assert "Forecast rows 1, 2 duplicate expected identity" in report
     assert "Forecast row 3 has unknown identity" in report
+    assert "[pointer: rows 1, 2; fields 'source', 'id', 'resolution_date']" in report
+    assert "[pointer: row 3; fields 'source', 'id', 'resolution_date']" in report
     assert "Forecast row 4 field 'resolution_date' must be one of" in report
     assert "Market Questions: 1/1 (100.00%)" in report
     assert "Dataset Questions: 0/2 (0.00%)" in report
@@ -743,6 +791,8 @@ def test_unknown_top_level_and_forecast_fields_produce_warnings(
     assert result.status is forecastbench_toolkit.ValidationStatus.PASS_WITH_WARNINGS
     assert "Unknown top-level field 'submission_note'" in report
     assert "Forecast row 1 has unknown field 'confidence_label'" in report
+    assert "extra metadata" not in report
+    assert "medium" not in report
 
 
 def test_errors_determine_fail_while_unknown_fields_remain_warnings(
@@ -783,6 +833,16 @@ def test_missing_forecast_set_returns_actionable_fail_artifact(
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
+    assert f"- Forecast Set Path: {forecast_set_path}" in report
+    assert "- Forecast Set SHA-256: unavailable" in report
+    assert "- Question Set Path: unavailable" in report
+    assert "- Question Set SHA-256: unavailable" in report
+    assert "- Header: SKIPPED — Forecast Set was unavailable" in report
+    assert "- Filename: SKIPPED — Forecast Set header was unavailable" in report
+    assert "- Forecast rows: SKIPPED — Forecast Set header was unavailable" in report
+    assert (
+        "- Question Set compatibility: SKIPPED — Question Set was unavailable" in report
+    )
     assert f"Forecast Set does not exist at {forecast_set_path}" in report
 
 
@@ -817,20 +877,104 @@ def test_failure_to_write_validation_artifact_raises_public_toolkit_error(
         forecastbench_toolkit.validate(tmp_path / "missing.json")
 
 
+def test_failed_atomic_replacement_preserves_previous_complete_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    first_result = forecastbench_toolkit.validate(forecast_set_path)
+    previous_artifact = first_result.artifact_path.read_bytes()
+    forecast_set_path.write_text(
+        json.dumps(FORECAST_SET | {"submission_note": "new report"}),
+        encoding="utf-8",
+    )
+
+    def fail_replace(source: str | bytes, destination: str | bytes) -> None:
+        raise OSError("simulated atomic replacement failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match="Could not write the Validation Artifact",
+    ):
+        forecastbench_toolkit.validate(forecast_set_path)
+
+    assert first_result.artifact_path.read_bytes() == previous_artifact
+    assert list(first_result.artifact_path.parent.iterdir()) == [
+        first_result.artifact_path
+    ]
+
+
+def test_revalidation_replaces_one_stably_named_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cache_question_set(tmp_path)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    first_result = forecastbench_toolkit.validate(forecast_set_path)
+    first_result.artifact_path.write_text("stale report", encoding="utf-8")
+    second_result = forecastbench_toolkit.validate(forecast_set_path)
+
+    assert second_result.artifact_path == first_result.artifact_path
+    assert second_result.artifact_path.name == ("2026-07-19.acme_inc.1.validation.md")
+    assert second_result.artifact_path.read_text(encoding="utf-8").startswith(
+        "# ForecastBench Submission Preflight\n"
+    )
+    assert list(second_result.artifact_path.parent.iterdir()) == [
+        second_result.artifact_path
+    ]
+
+
 def test_missing_exact_question_set_returns_actionable_fail_artifact(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    forecast_set_content = json.dumps(FORECAST_SET).encode()
+    forecast_set_path.write_bytes(forecast_set_content)
     monkeypatch.chdir(tmp_path)
 
     result = forecastbench_toolkit.validate(forecast_set_path)
 
     assert result.status is forecastbench_toolkit.ValidationStatus.FAIL
     report = result.artifact_path.read_text(encoding="utf-8")
+    question_set_path = (
+        tmp_path
+        / ".forecastbench"
+        / "datasets"
+        / "question_sets"
+        / "2026-07-19-llm.json"
+    )
+    assert f"- Forecast Set Path: {forecast_set_path}" in report
+    assert (
+        f"- Forecast Set SHA-256: `{hashlib.sha256(forecast_set_content).hexdigest()}`"
+        in report
+    )
+    assert f"- Question Set Path: {question_set_path}" in report
+    assert "- Question Set SHA-256: unavailable" in report
+    assert "- Header: PASS" in report
+    assert "- Forecast rows: PASS" in report
+    assert "- Filename: SKIPPED — Question Set was unavailable" in report
+    assert (
+        "- Question Set compatibility: SKIPPED — Question Set was unavailable" in report
+    )
+    assert (
+        "- Market Questions: SKIPPED — Question Set compatibility was not run" in report
+    )
+    assert (
+        "- Dataset Questions: SKIPPED — Question Set compatibility was not run"
+        in report
+    )
     assert "exact Question Set '2026-07-19-llm.json' is not cached" in report
     assert "download it before rerunning Submission Preflight" in report
+    assert "## Warnings\n\n- None." in report
 
 
 @pytest.mark.parametrize(
