@@ -28,7 +28,7 @@ A binary ForecastBench question generated from a time series and requiring a For
 _Avoid_: Market Question, dataset row
 
 **Resolution Set**:
-ForecastBench's published record of resolution values associated with a Question Set.
+ForecastBench's published, progressively updated record of resolution values associated with a Question Set.
 _Avoid_: Results file, resolved dataset
 
 **Submission Preflight**:
