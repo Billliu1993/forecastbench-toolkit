@@ -4,22 +4,35 @@ ForecastBench Toolkit downloads round-specific Question Sets and Resolution Sets
 
 ## Install
 
-### Project dependency
+Supported remote installations come from the public GitHub repository and name an exact release tag. The first supported release is `v0.1.0`; do not substitute a branch or a floating tag when you need a reproducible installation.
 
-Add a published release to a forecasting repository when that project also imports the Python API:
+### Project dependency: Python API and CLI
+
+Add the toolkit to a forecasting repository when that project imports the Python API or should lock the CLI alongside its other dependencies:
 
 ```console
-uv add forecastbench-toolkit
+uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.0'
 ```
 
-Run the CLI from that project environment with `uv run fbtk ...`.
+uv records the Git source in `pyproject.toml` and resolves the exact tagged commit in `uv.lock`; commit both files with the project. Imports and the CLI then run inside that project environment:
 
-### Standalone CLI tool
+```console
+uv run python -c 'import forecastbench_toolkit'
+uv run fbtk --help
+```
+
+To upgrade, deliberately select the next published exact tag and run `uv add` again. For example, after `v0.2.0` exists:
+
+```console
+uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
+```
+
+### Standalone CLI tool: isolated command
 
 Install `fbtk` in an isolated uv-managed environment when you want to invoke it directly from any Forecast Workspace without prefixing every command with `uv run`:
 
 ```console
-uv tool install forecastbench-toolkit
+uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.0'
 ```
 
 If the uv tool executable directory is not already on `PATH`, update the shell configuration once and start a new shell:
@@ -36,7 +49,15 @@ fbtk --help
 
 This tool installation exposes the CLI but does not make `forecastbench_toolkit` importable inside an unrelated Python project; use the project-dependency installation when Python imports are needed.
 
-### Exact local build
+To upgrade the isolated tool, reinstall it from the next published exact tag. For example, after `v0.2.0` exists:
+
+```console
+uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
+```
+
+Each supported version remains available through its own immutable `vX.Y.Z` tag. GitHub may label a Release as “Latest,” but that label is not a Git ref and is not an installation source.
+
+### Exact local build from a source checkout
 
 To install an exact build from a source checkout, first run `make build` in the toolkit checkout. Then install the generated wheel using the mode you need:
 
@@ -214,5 +235,8 @@ The repository uses `uv` and a small Makefile for the common developer and codin
 | `make fix` | Apply safe Ruff fixes and formatting, then run `make check`. |
 | `make test` | Run `make check`, then the full pytest suite. |
 | `make build` | Run `make test`, then build the source distribution and wheel. |
+| `make release-check RELEASE_VERSION=<version>` | Require an exact package-version match, then run `make build` without publishing. |
 
 The dependencies deliberately enforce `build → test → check`, so a build cannot proceed after failed linting, formatting, type checking, or tests.
+
+Maintainers publish supported exact-tag GitHub versions with the manual [release procedure](docs/releasing.md).
