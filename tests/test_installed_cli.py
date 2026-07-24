@@ -28,6 +28,12 @@ QUESTION_SET = {
     ],
 }
 
+RESOLUTION_SET = {
+    "forecast_due_date": "2026-07-19",
+    "question_set": "2026-07-19-llm.json",
+    "resolutions": [],
+}
+
 FORECAST_SET = {
     "organization": "ACME, Inc.",
     "model": "Example Model",
@@ -164,6 +170,27 @@ def test_installed_command_uses_only_the_current_forecast_workspace(
     )
     assert historical_download.stdout == f"ALREADY_PRESENT {question_set_path}\n"
 
+    resolution_download = _run(
+        [
+            str(installed_toolkit.fbtk),
+            "download",
+            "resolution",
+            "--date",
+            "2026-07-19",
+        ],
+        cwd=forecast_repository,
+        env=environment,
+    )
+    resolution_set_path = (
+        forecast_repository
+        / ".forecastbench"
+        / "datasets"
+        / "resolution_sets"
+        / "2026-07-19_resolution_set.json"
+    )
+    assert resolution_download.stdout == f"DOWNLOADED {resolution_set_path}\n"
+    assert json.loads(resolution_set_path.read_bytes()) == RESOLUTION_SET
+
     forecast_set_path = forecast_repository / "2026-07-19.acme_inc.1.json"
     forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
     validation = _run(
@@ -217,6 +244,7 @@ def test_installed_distribution_has_the_supported_public_surface_and_no_dependen
 def _write_network_stub(path: Path) -> None:
     path.mkdir()
     question_set = json.dumps(QUESTION_SET).encode()
+    resolution_set = json.dumps(RESOLUTION_SET).encode()
     (path / "sitecustomize.py").write_text(
         "from urllib import request\n"
         "\n"
@@ -238,6 +266,8 @@ def _write_network_stub(path: Path) -> None:
         "def urlopen(resource, timeout):\n"
         "    if resource.full_url.endswith('/latest-llm.json'):\n"
         "        return Response(b'2026-07-19-llm.json')\n"
+        "    if resource.full_url.endswith('/2026-07-19_resolution_set.json'):\n"
+        f"        return Response({resolution_set!r})\n"
         f"    return Response({question_set!r})\n"
         "\n"
         "request.urlopen = urlopen\n",

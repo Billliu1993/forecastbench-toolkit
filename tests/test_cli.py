@@ -127,3 +127,97 @@ def test_download_question_reports_operational_failure(
 
     assert exit_code == 2
     assert capsys.readouterr().err == "ERROR GitHub is unavailable\n"
+
+
+def test_download_resolution_requires_and_delegates_canonical_date(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    resolution_set_path = tmp_path / "2024-03-15_resolution_set.json"
+    requested_dates: list[date] = []
+
+    def download_resolution_set(
+        forecast_due_date: date,
+    ) -> forecastbench_toolkit.ResolutionSetDownload:
+        requested_dates.append(forecast_due_date)
+        return forecastbench_toolkit.ResolutionSetDownload(
+            forecastbench_toolkit.DownloadStatus.DOWNLOADED,
+            resolution_set_path,
+        )
+
+    monkeypatch.setattr(
+        forecastbench_toolkit,
+        "download_resolution_set",
+        download_resolution_set,
+    )
+
+    exit_code = cli.main(["download", "resolution", "--date", "2024-03-15"])
+
+    assert exit_code == 0
+    assert requested_dates == [date(2024, 3, 15)]
+    assert capsys.readouterr().out == f"DOWNLOADED {resolution_set_path}\n"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (["download", "resolution"], "the following arguments are required: --date"),
+        (
+            ["download", "resolution", "--date", "not-a-date"],
+            "date must use YYYY-MM-DD syntax",
+        ),
+    ],
+)
+def test_download_resolution_rejects_missing_or_invalid_date_before_download(
+    arguments: list[str],
+    message: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    requested_dates: list[date | None] = []
+
+    def download_resolution_set(
+        forecast_due_date: date | None,
+    ) -> forecastbench_toolkit.ResolutionSetDownload:
+        requested_dates.append(forecast_due_date)
+        return forecastbench_toolkit.ResolutionSetDownload(
+            forecastbench_toolkit.DownloadStatus.DOWNLOADED,
+            tmp_path / "unexpected-resolution-set.json",
+        )
+
+    monkeypatch.setattr(
+        forecastbench_toolkit,
+        "download_resolution_set",
+        download_resolution_set,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(arguments)
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    assert requested_dates == []
+
+
+def test_download_resolution_reports_operational_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail_download(
+        forecast_due_date: date,
+    ) -> forecastbench_toolkit.ResolutionSetDownload:
+        assert forecast_due_date == date(2024, 3, 15)
+        raise forecastbench_toolkit.ToolkitError("GitHub is unavailable")
+
+    monkeypatch.setattr(
+        forecastbench_toolkit,
+        "download_resolution_set",
+        fail_download,
+    )
+
+    exit_code = cli.main(["download", "resolution", "--date", "2024-03-15"])
+
+    assert exit_code == 2
+    assert capsys.readouterr().err == "ERROR GitHub is unavailable\n"

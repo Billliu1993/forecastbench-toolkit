@@ -18,6 +18,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             result = toolkit.validate(options.forecast_set)
             print(result.status, result.artifact_path)
             return 1 if result.status is toolkit.ValidationStatus.FAIL else 0
+        elif options.artifact == "resolution":
+            result = toolkit.download_resolution_set(options.forecast_due_date)
         else:
             result = toolkit.download_question_set(options.forecast_due_date)
     except toolkit.ToolkitError as error:
@@ -35,6 +37,13 @@ def _parser() -> argparse.ArgumentParser:
     artifacts = download.add_subparsers(dest="artifact", required=True)
     question = artifacts.add_parser("question")
     question.add_argument("--date", dest="forecast_due_date", type=_forecast_due_date)
+    resolution = artifacts.add_parser("resolution")
+    resolution.add_argument(
+        "--date",
+        dest="forecast_due_date",
+        type=_forecast_due_date,
+        required=True,
+    )
     validate = commands.add_parser("validate")
     validate.add_argument("forecast_set", type=Path)
     return parser

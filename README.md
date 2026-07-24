@@ -1,6 +1,6 @@
 # ForecastBench Toolkit
 
-ForecastBench Toolkit downloads round-specific Question Sets and runs Submission Preflight on a Forecast Set before submission. It requires Python 3.12 or newer and has no runtime dependency outside the Python standard library.
+ForecastBench Toolkit downloads round-specific Question Sets and Resolution Sets, and runs Submission Preflight on a Forecast Set before submission. It requires Python 3.12 or newer and has no runtime dependency outside the Python standard library.
 
 ## Install
 
@@ -52,15 +52,17 @@ CLI examples below use `uv run fbtk ...` for the project-dependency mode. After 
 
 ## Forecast Workspace
 
-The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should own the cached Question Sets and Validation Artifacts; behavior never depends on the toolkit source checkout or installation directory.
+The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should own the managed Question Sets, Resolution Sets, and Validation Artifacts; behavior never depends on the toolkit source checkout or installation directory.
 
 Runtime artifacts stay under that workspace:
 
 ```text
 .forecastbench/
 ├── datasets/
-│   └── question_sets/
-│       └── <forecast_due_date>-llm.json
+│   ├── question_sets/
+│   │   └── <forecast_due_date>-llm.json
+│   └── resolution_sets/
+│       └── <forecast_due_date>_resolution_set.json
 └── validation/
     └── <forecast-set-stem>.validation.md
 ```
@@ -107,13 +109,38 @@ print(download.status, download.path)
 
 Both forms print or return the canonical path under `.forecastbench/datasets/question_sets/` in the current Forecast Workspace.
 
-## 2. Prepare one Forecast Set
+## 2. Download a Resolution Set
+
+Resolution Sets are ForecastBench's published, progressively updated records for a Question Set. A Resolution Set download always requires the round's Forecast Due Date; there is no implicit latest selection or round discovery.
+
+CLI:
+
+```console
+uv run fbtk download resolution --date 2024-03-15
+```
+
+Python:
+
+```python
+from datetime import date
+
+from forecastbench_toolkit import download_resolution_set
+
+download = download_resolution_set(date(2024, 3, 15))
+print(download.status, download.path)
+```
+
+Both forms download the exact `<forecast_due_date>_resolution_set.json` artifact and return its canonical path under `.forecastbench/datasets/resolution_sets/` in the current Forecast Workspace. The operation verifies the Resolution Set envelope before making it visible, but treats resolution rows as opaque and permits unresolved entries and additional envelope fields.
+
+Resolution Set retrieval is independent: it neither requires nor implicitly downloads the corresponding Question Set. Every successful call atomically replaces the managed destination, even when the bytes are unchanged, and reports `DOWNLOADED`; there is no Resolution Set-specific cache status. A download, verification, or replacement failure leaves an existing managed copy untouched.
+
+## 3. Prepare one Forecast Set
 
 Prepare exactly one JSON Forecast Set for the downloaded Question Set. Its filename must follow `<forecast_due_date>.<organization_slug>.<N>.json`, where `N` is `1`, `2`, or `3`, and its `question_set` field must name the exact canonical cached Question Set filename.
 
 Forecast generation is outside the toolkit's scope. Submission Preflight assesses a file that already exists.
 
-## 3. Run Submission Preflight
+## 4. Run Submission Preflight
 
 CLI:
 
@@ -144,7 +171,7 @@ else:
 
 Submission Preflight is read-only with respect to the Forecast Set and Question Set: it does not coerce, normalize, repair, or rewrite either input. It writes or atomically replaces only the deterministic Markdown file under `.forecastbench/validation/`.
 
-## 4. Review the Validation Artifact
+## 5. Review the Validation Artifact
 
 Open the returned `.validation.md` file before submission. It records the toolkit version; Forecast Set and Question Set paths and SHA-256 hashes; header, filename, Forecast-row, and compatibility checks; separate Market Question and Dataset Question Coverage; skipped checks; and complete Errors and Warnings sections with row and field pointers where applicable.
 
@@ -154,8 +181,8 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 
 | Outcome | Meaning | CLI exit code |
 | --- | --- | ---: |
-| `DOWNLOADED` | A verified Question Set was newly installed under its canonical cache path. | `0` |
-| `ALREADY_PRESENT` | The canonical path already contained byte-identical content, so the file was not rewritten. | `0` |
+| `DOWNLOADED` | A verified Question Set was newly installed, or a Resolution Set was successfully refreshed and atomically replaced. | `0` |
+| `ALREADY_PRESENT` | A Question Set's canonical path already contained byte-identical content, so the file was not rewritten. Resolution Set downloads do not return this status. | `0` |
 | `PASS` | Submission Preflight completed with no errors or warnings. | `0` |
 | `PASS_WITH_WARNINGS` | Submission Preflight completed with one or more warnings and no errors; review the artifact before submission. | `0` |
 | `FAIL` | Submission Preflight completed with at least one error; the artifact contains the findings. | `1` |
@@ -166,15 +193,16 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 ## Recovery
 
 - Missing Question Set: read the exact canonical filename in the `FAIL` artifact, download that round with `uv run fbtk download question --date YYYY-MM-DD`, and rerun Submission Preflight. Validation stays offline and will not fetch it for you.
-- Conflicting cached file: the downloader preserves a file whose bytes differ from verified upstream content and reports an operational error. Compare the cached file with the trusted upstream artifact, then explicitly move or remove the incorrect copy only after deciding which content should be retained; there is no force-overwrite option.
+- Conflicting cached Question Set: the downloader preserves a Question Set whose bytes differ from verified upstream content and reports an operational error. Compare the cached file with the trusted upstream artifact, then explicitly move or remove the incorrect copy only after deciding which content should be retained; there is no force-overwrite option.
+- Failed Resolution Set refresh: an existing managed Resolution Set remains untouched when download, verification, or replacement fails. Correct the network, upstream publication, or workspace permissions and rerun the command; a successful retry replaces the managed copy unconditionally, and the toolkit keeps no backup or version history.
 - Submission findings: open the artifact's Errors and Warnings sections, update the Forecast Set in the forecasting workflow, and rerun Submission Preflight. The toolkit reports findings but never repairs or rewrites the Forecast Set.
 - Operational failure: for downloads, check network access and upstream availability; for either operation, check that the current directory is the intended Forecast Workspace and that the relevant inputs and `.forecastbench/` directories are readable or writable as required. Correct the environment and rerun; do not treat exit code `2` as a submission finding.
 
 ## Version-one boundaries
 
-Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. It does not download Resolution Sets, generate Forecasts, score results, upload submissions, manage credentials, or modify `.gitignore`.
+Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, Question Set force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. Resolution Set support is limited to downloading one explicitly dated artifact: there is no latest selection, round discovery, batch or date-range retrieval, row-level validation, scoring, or Submission Preflight integration. The toolkit does not generate Forecasts, upload submissions, manage credentials, or modify `.gitignore`.
 
-The public Python interface is intentionally limited to `download_question_set`, `validate`, their result and status values (`QuestionSetDownload`, `DownloadStatus`, `ValidationResult`, and `ValidationStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
+The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, and `ValidationStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
 
 ## Development
 
