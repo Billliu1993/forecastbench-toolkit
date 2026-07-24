@@ -17,6 +17,7 @@
 - `make fix` applies safe Ruff fixes and formatting, then runs `make check`.
 - `make test` runs `make check` before the full pytest suite.
 - `make build` runs `make test` before building the source distribution and wheel.
+- `make release-check RELEASE_VERSION=<version>` requires an exact package-version match before delegating to `make build`; it does not publish or change release state.
 
 ## Documentation Style
 
