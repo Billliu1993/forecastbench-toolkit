@@ -17,9 +17,17 @@ GitHub may mark one Release as “Latest,” but that designation is not a Git r
 ## Prepare the release commit
 
 1. Choose the package version and matching tag, such as package version `0.1.0` and tag `v0.1.0`.
-2. Update the explicit `[project].version` in `pyproject.toml` and any version-specific installation examples that should name the new supported release.
-3. Complete and review the release state, then commit it through the normal branch workflow before creating a tag.
-4. From that committed state, run the complete release check with the package version without the `v` prefix:
+2. Set the selected package version with uv, replacing the example with the version being prepared:
+
+```console
+uv version 0.1.0
+```
+
+The command updates both the explicit `[project].version` in `pyproject.toml` and the root package entry in `uv.lock`. If `pyproject.toml` is edited manually instead, run `uv lock` immediately afterward; the release commit must include both files with the same package version.
+
+3. Update version-specific installation and smoke-test examples that should name the new supported release, along with version expectations in `tests/test_release_check.py`, `tests/test_installed_cli.py`, and `tests/test_validate.py`; preserve references that intentionally describe the historical first release.
+4. Complete and review the release state, then commit the updated metadata, lockfile, tests, and documentation through the normal branch workflow before creating a tag.
+5. From that committed state, run the complete release check with the package version without the `v` prefix:
 
 ```console
 make release-check RELEASE_VERSION=0.1.0

@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import pytest
+
 
 def test_release_check_requires_an_explicit_version(tmp_path: Path) -> None:
     result, build_marker = _run_release_check(tmp_path)
@@ -21,6 +23,35 @@ def test_release_check_rejects_a_version_that_differs_from_the_package(
 
     assert result.returncode != 0
     assert "RELEASE_VERSION 9.9.9 does not match package version 0.1.0" in result.stderr
+    assert "uv version 9.9.9" in result.stderr
+    assert not build_marker.exists()
+
+
+def test_release_check_preserves_a_package_version_read_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    executable_directory = tmp_path / "bin"
+    executable_directory.mkdir()
+    uv = executable_directory / "uv"
+    uv.write_text(
+        '#!/bin/sh\necho "error: simulated locked package metadata failure" >&2\nexit 2\n',
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH",
+        f"{executable_directory}{os.pathsep}{os.environ['PATH']}",
+    )
+
+    result, build_marker = _run_release_check(
+        tmp_path,
+        release_version="0.1.0",
+    )
+
+    assert result.returncode != 0
+    assert "error: simulated locked package metadata failure" in result.stderr
+    assert "does not match package version" not in result.stderr
     assert not build_marker.exists()
 
 

@@ -22,8 +22,12 @@ release-check:
 		exit 1; \
 	fi
 	@package_version="$$(uv run --locked python -c 'from pathlib import Path; import tomllib; print(tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"; \
+	version_status=$$?; \
+	if [ "$$version_status" -ne 0 ]; then \
+		exit "$$version_status"; \
+	fi; \
 	if [ "$(RELEASE_VERSION)" != "$$package_version" ]; then \
-		echo "ERROR: RELEASE_VERSION $(RELEASE_VERSION) does not match package version $$package_version; update pyproject.toml or pass the matching version." >&2; \
+		echo "ERROR: RELEASE_VERSION $(RELEASE_VERSION) does not match package version $$package_version; run 'uv version $(RELEASE_VERSION)' or pass the matching version." >&2; \
 		exit 1; \
 	fi
 	$(MAKE) build
