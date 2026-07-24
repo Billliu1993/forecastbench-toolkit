@@ -20,6 +20,11 @@ _QUESTION_SET_BASE_URL = (
 )
 _LATEST_QUESTION_SET_URL = f"{_QUESTION_SET_BASE_URL}latest-llm.json"
 _QUESTION_SET_STORE = Path(".forecastbench/datasets/question_sets")
+_RESOLUTION_SET_BASE_URL = (
+    "https://raw.githubusercontent.com/forecastingresearch/"
+    "forecastbench-datasets/main/datasets/resolution_sets/"
+)
+_RESOLUTION_SET_STORE = Path(".forecastbench/datasets/resolution_sets")
 _INVALID_LATEST_POINTER = (
     "The GitHub latest pointer does not identify a canonical Question Set"
 )
@@ -36,13 +41,21 @@ class QuestionSetDownload:
     path: Path
 
 
-class _QuestionSetSource(Protocol):
+@dataclass(frozen=True, slots=True)
+class ResolutionSetDownload:
+    status: DownloadStatus
+    path: Path
+
+
+class _ArtifactSource(Protocol):
     def get_latest_question_set_name(self) -> bytes: ...
 
     def download_question_set(self, canonical_name: str) -> bytes: ...
 
+    def download_resolution_set(self, canonical_name: str) -> bytes: ...
 
-class _GitHubQuestionSetSource:
+
+class _GitHubSource:
     def get_latest_question_set_name(self) -> bytes:
         return self._download(
             _LATEST_QUESTION_SET_URL,
@@ -53,6 +66,12 @@ class _GitHubQuestionSetSource:
         return self._download(
             f"{_QUESTION_SET_BASE_URL}{canonical_name}",
             description=f"Question Set {canonical_name}",
+        )
+
+    def download_resolution_set(self, canonical_name: str) -> bytes:
+        return self._download(
+            f"{_RESOLUTION_SET_BASE_URL}{canonical_name}",
+            description=f"Resolution Set {canonical_name}",
         )
 
     def _download(self, url: str, *, description: str) -> bytes:
@@ -77,7 +96,7 @@ class _GitHubQuestionSetSource:
             ) from error
 
 
-_source: _QuestionSetSource = _GitHubQuestionSetSource()
+_source: _ArtifactSource = _GitHubSource()
 
 
 def download_question_set(
@@ -105,6 +124,23 @@ def download_question_set(
     destination = workspace / _QUESTION_SET_STORE / canonical_name
     status = _install_atomically(content, destination)
     return QuestionSetDownload(status, destination)
+
+
+def download_resolution_set(forecast_due_date: date) -> ResolutionSetDownload:
+    """Download a Resolution Set into the current Forecast Workspace."""
+    try:
+        workspace = Path.cwd()
+    except OSError as error:
+        raise ToolkitError(
+            "Could not determine the current Forecast Workspace"
+        ) from error
+
+    canonical_name = f"{forecast_due_date.isoformat()}_resolution_set.json"
+    content = _source.download_resolution_set(canonical_name)
+    _verify_resolution_set_round(content, forecast_due_date)
+    destination = workspace / _RESOLUTION_SET_STORE / canonical_name
+    _replace_atomically(content, destination)
+    return ResolutionSetDownload(DownloadStatus.DOWNLOADED, destination)
 
 
 def _verified_latest_pointer(content: bytes) -> str:
@@ -169,6 +205,47 @@ def _verified_canonical_name(content: bytes) -> str:
     return expected_name
 
 
+def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> None:
+    try:
+        document = json.loads(content, parse_constant=_reject_non_standard_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise ToolkitError(
+            "The downloaded Resolution Set is not readable JSON"
+        ) from error
+
+    if not isinstance(document, dict):
+        raise ToolkitError("The downloaded Resolution Set must be a JSON object")
+
+    forecast_due_date = document.get("forecast_due_date")
+    if not isinstance(forecast_due_date, str) or not forecast_due_date:
+        raise ToolkitError(
+            "The downloaded Resolution Set has invalid forecast_due_date metadata"
+        )
+    try:
+        parsed_due_date = date.fromisoformat(forecast_due_date)
+    except ValueError as error:
+        raise ToolkitError(
+            "The downloaded Resolution Set has an invalid forecast due date"
+        ) from error
+    if parsed_due_date.isoformat() != forecast_due_date:
+        raise ToolkitError(
+            "The downloaded Resolution Set has a non-canonical forecast due date"
+        )
+    if parsed_due_date != requested_due_date:
+        raise ToolkitError(
+            "The downloaded Resolution Set identity does not match the requested round"
+        )
+    expected_question_set = f"{forecast_due_date}-llm.json"
+    if document.get("question_set") != expected_question_set:
+        raise ToolkitError(
+            "The downloaded Resolution Set has invalid question_set metadata"
+        )
+    if not isinstance(document.get("resolutions"), list):
+        raise ToolkitError(
+            "The downloaded Resolution Set has invalid resolutions metadata"
+        )
+
+
 def _reject_non_standard_constant(value: str) -> object:
     raise ValueError(f"Non-standard JSON constant: {value}")
 
@@ -212,6 +289,34 @@ def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
     except OSError as error:
         raise ToolkitError(
             f"Could not install the Question Set at {destination}"
+        ) from error
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _replace_atomically(content: bytes, destination: Path) -> None:
+    temporary_path: Path | None = None
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+        )
+        temporary_path = Path(temporary_name)
+        with os.fdopen(descriptor, "wb") as temporary_file:
+            temporary_file.write(content)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, destination)
+        temporary_path = None
+    except OSError as error:
+        raise ToolkitError(
+            f"Could not install the Resolution Set at {destination}"
         ) from error
     finally:
         if temporary_path is not None:

@@ -203,9 +203,9 @@ def test_installed_distribution_has_the_supported_public_surface_and_no_dependen
                 "assert sorted(d.metadata['Name'] for d in metadata.distributions()) "
                 "== ['forecastbench-toolkit']; "
                 "assert toolkit.__all__ == "
-                "['DownloadStatus', 'QuestionSetDownload', 'ToolkitError', "
-                "'ValidationResult', 'ValidationStatus', 'download_question_set', "
-                "'validate']; "
+                "['DownloadStatus', 'QuestionSetDownload', 'ResolutionSetDownload', "
+                "'ToolkitError', 'ValidationResult', 'ValidationStatus', "
+                "'download_question_set', 'download_resolution_set', 'validate']; "
                 "print(distribution.version)"
             ),
         ]
