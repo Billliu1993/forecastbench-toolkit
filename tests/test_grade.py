@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import FrozenInstanceError
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,9 @@ FORECAST_SET: dict[str, Any] = {
 }
 
 RESOLUTION_SET_REQUEST = "resolution set 2026-07-19_resolution_set.json"
+RESOLUTION_SET_PATH = Path(
+    ".forecastbench/datasets/resolution_sets/2026-07-19_resolution_set.json"
+)
 IMPUTED_WARNING = (
     "Imputed Forecasts are above ForecastBench's 5% limit: Market Questions 0/3 "
     "(0.00%), Dataset Questions 1/3 (33.33%), all questions 1/6 (16.67%). "
@@ -191,6 +195,9 @@ def test_grades_a_hand_worked_forecast_set(
         "polymarket",
         "yfinance",
     ]
+    assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UPDATED
+    # m3's 2026-09-01 is later, but m3 is unresolved.
+    assert result.latest_resolution_date == date(2026, 8, 18)
     assert result.warnings == (IMPUTED_WARNING,)
     with pytest.raises(FrozenInstanceError):
         setattr(result, "warnings", ())  # noqa: B010 - bypasses the static read-only check
@@ -204,6 +211,10 @@ def test_grades_a_hand_worked_forecast_set(
         f"`{hashlib.sha256(original_forecast_set).hexdigest()}`\n"
         "- Question Set: 2026-07-19-llm.json\n"
         "- Forecast Due Date: 2026-07-19\n\n"
+        "## Data\n\n"
+        f"- Resolution Set Path: {tmp_path / RESOLUTION_SET_PATH}\n"
+        "- Resolution Set Refresh: UPDATED\n"
+        "- Latest Resolution Date: 2026-08-18\n\n"
         "## Brier Scores\n\n"
         "| Question type | Scored | Unresolved | Imputed | Brier Score |\n"
         "| --- | ---: | ---: | ---: | ---: |\n"
@@ -220,13 +231,7 @@ def test_grades_a_hand_worked_forecast_set(
         f"- {IMPUTED_WARNING}\n"
     )
     assert forecast_set_path.read_bytes() == original_forecast_set
-    assert (
-        tmp_path
-        / ".forecastbench"
-        / "datasets"
-        / "resolution_sets"
-        / "2026-07-19_resolution_set.json"
-    ).read_bytes() == _resolution_set()
+    assert (tmp_path / RESOLUTION_SET_PATH).read_bytes() == _resolution_set()
     assert source.requests == [RESOLUTION_SET_REQUEST]
 
 
@@ -645,3 +650,120 @@ def test_grades_a_forecast_set_that_fails_submission_preflight(
 
     assert result.artifact_path.name == "my forecasts.grading.md"
     assert result.market.brier_score == pytest.approx(0.065)
+
+
+def _write_resolution_set_copy(tmp_path: Path, content: bytes) -> Path:
+    path = tmp_path / RESOLUTION_SET_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _grade_with_source(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    source: FakeSource,
+) -> forecastbench_toolkit.GradingResult:
+    forecast_set_path = _write_forecast_set(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_download, "_source", source)
+    return forecastbench_toolkit.grade(forecast_set_path)
+
+
+def test_an_identical_resolution_set_is_unchanged_and_not_rewritten(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    copy = _write_resolution_set_copy(tmp_path, _resolution_set())
+    original_inode = copy.stat().st_ino
+
+    result = _grade_with_source(monkeypatch, tmp_path, FakeSource())
+
+    assert (
+        result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UNCHANGED
+    )
+    assert copy.stat().st_ino == original_inode
+    assert "- Resolution Set Refresh: UNCHANGED\n" in result.artifact_path.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_a_changed_resolution_set_is_updated_and_graded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    copy = _write_resolution_set_copy(tmp_path, _resolution_set(RESOLUTIONS[:1]))
+
+    result = _grade_with_source(monkeypatch, tmp_path, FakeSource())
+
+    assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UPDATED
+    assert copy.read_bytes() == _resolution_set()
+    assert (result.market.scored, result.dataset.scored) == (2, 3)
+
+
+@pytest.mark.parametrize(
+    "failing_source",
+    [
+        FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503")),
+        FakeSource(_resolution_set().replace(b"2026-07-19", b"2026-07-12")),
+        FakeSource(_resolution_set(["not a row"])),
+    ],
+    ids=["download-fails", "wrong-round", "malformed-row"],
+)
+def test_a_failed_refresh_keeps_the_existing_resolution_set(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failing_source: FakeSource,
+) -> None:
+    existing = _resolution_set(RESOLUTIONS[:2])
+    copy = _write_resolution_set_copy(tmp_path, existing)
+
+    result = _grade_with_source(monkeypatch, tmp_path, failing_source)
+
+    assert (
+        result.resolution_set_refresh
+        is forecastbench_toolkit.RefreshStatus.KEPT_EXISTING
+    )
+    assert copy.read_bytes() == existing
+    assert (result.market.scored, result.dataset.scored) == (2, 0)
+    assert result.latest_resolution_date == date(2026, 8, 1)
+    assert result.warnings[0].startswith("Could not refresh the Resolution Set: ")
+    assert result.warnings[0].endswith(
+        "Grading used the copy already in the Forecast Workspace, which may be out "
+        "of date"
+    )
+    artifact = result.artifact_path.read_text(encoding="utf-8")
+    assert (
+        "- Resolution Set Refresh: KEPT_EXISTING. The refresh failed, so this copy "
+        "may be out of date\n"
+    ) in artifact
+    assert f"- {result.warnings[0]}\n" in artifact
+
+
+def test_a_failed_refresh_with_no_copy_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source = FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"))
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match=(
+            "Could not refresh the Resolution Set, and the Forecast Workspace has no "
+            "copy of it: GitHub returned HTTP 503"
+        ),
+    ):
+        _grade_with_source(monkeypatch, tmp_path, source)
+
+    assert not (tmp_path / ".forecastbench").exists()
+
+
+def test_a_failed_refresh_with_an_unusable_copy_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _write_resolution_set_copy(tmp_path, b"{")
+    source = FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"))
+
+    with pytest.raises(forecastbench_toolkit.ToolkitError, match="is not usable"):
+        _grade_with_source(monkeypatch, tmp_path, source)

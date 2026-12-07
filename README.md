@@ -227,7 +227,19 @@ print(result.market.brier_score, result.dataset.brier_score)
 
 Grading reads the round from the Forecast Set's `question_set` field, which must name a canonical Question Set such as `2024-03-15-llm.json`. It does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
 
-Each run downloads the round's Resolution Set from `forecastingresearch/forecastbench-datasets` on GitHub and stores it under `.forecastbench/datasets/resolution_sets/`. Grading sends nothing anywhere. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
+Grading sends nothing anywhere. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
+
+### Refresh and offline use
+
+Each run refreshes the round's Resolution Set from `forecastingresearch/forecastbench-datasets` on GitHub, so the grade covers every question resolved so far. Grading checks the download and records one of three refresh states:
+
+| Refresh state | Meaning |
+| --- | --- |
+| `UPDATED` | The download differs from the copy under `.forecastbench/datasets/resolution_sets/`, or there was no copy. Grading replaced the copy. |
+| `UNCHANGED` | The download matches the copy, so Grading left the copy as it was. |
+| `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and adds a warning that gives the reason. |
+
+To grade offline, run `fbtk download resolution --date YYYY-MM-DD` or `fbtk grade` once while you are online. If the refresh fails and the Forecast Workspace has no copy, Grading stops with an error.
 
 Grading scores every resolved row in the Resolution Set:
 
@@ -248,6 +260,7 @@ ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its
 Open the returned `.grading.md` file. It has these sections:
 
 - **Forecast Set** gives the Forecast Set path, its SHA-256 hash, its Question Set, and the round's forecast due date.
+- **Data** gives the Resolution Set path, its refresh state, and the latest resolution date among its resolved rows. That date shows how far the round had resolved.
 - **Brier Scores** has one row for Market Questions and one for Dataset Questions. **Scored** counts the resolved Forecasts. **Unresolved** counts the Market Questions that are still open. **Imputed** counts the rows that got an Imputed Forecast. **Brier Score** is the mean Brier Score of the scored rows, or `unavailable` when none resolved.
 - **Brier Score by source** gives the mean Brier Score for each source, such as `acled` or `polymarket`.
 - **Warnings** lists anything that affects how you read the numbers.
@@ -273,6 +286,7 @@ Grading again replaces the Grading Artifact for that Forecast Set. Warnings neve
 - Missing Question Set: read the exact canonical filename in the `FAIL` artifact, download that round with `uv run fbtk download question --date YYYY-MM-DD`, and rerun Submission Preflight. Validation stays offline and will not fetch it for you.
 - Conflicting cached Question Set: the downloader preserves a Question Set whose bytes differ from verified upstream content and reports an operational error. Compare the cached file with the trusted upstream artifact, then explicitly move or remove the incorrect copy only after deciding which content should be retained; there is no force-overwrite option.
 - Failed Resolution Set refresh: an existing managed Resolution Set remains untouched when download, verification, or replacement fails. Correct the network, upstream publication, or workspace permissions and rerun the command; a successful retry replaces the managed copy unconditionally, and the toolkit keeps no backup or version history.
+- Failed Grading refresh: Grading uses the copy already in the Forecast Workspace and reports `KEPT_EXISTING`. Read the warning in the Grading Artifact, correct the network access, and grade again for current numbers.
 - Submission findings: open the artifact's Errors and Warnings sections, update the Forecast Set in the forecasting workflow, and rerun Submission Preflight. The toolkit reports findings but never repairs or rewrites the Forecast Set.
 - Operational failure: for downloads, check network access and upstream availability; for either operation, check that the current directory is the intended Forecast Workspace and that the relevant inputs and `.forecastbench/` directories are readable or writable as required. Correct the environment and rerun; do not treat exit code `2` as a submission finding.
 

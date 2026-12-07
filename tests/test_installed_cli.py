@@ -230,7 +230,7 @@ def test_installed_distribution_has_the_supported_public_surface_and_no_dependen
                 "== ['forecastbench-toolkit']; "
                 "assert toolkit.__all__ == "
                 "['DownloadStatus', 'GradingResult', 'QuestionSetDownload', "
-                "'QuestionTypeGrade', 'ResolutionSetDownload', "
+                "'QuestionTypeGrade', 'RefreshStatus', 'ResolutionSetDownload', "
                 "'ToolkitError', 'ValidationResult', 'ValidationStatus', "
                 "'download_question_set', 'download_resolution_set', 'grade', "
                 "'validate']; "

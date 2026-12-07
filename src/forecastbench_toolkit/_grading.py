@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -21,6 +21,12 @@ from ._files import replace_atomically
 _GRADING_STORE = Path(".forecastbench/grading")
 _IMPUTED_FORECAST = 0.5
 _IMPUTED_LIMIT_PERCENT = 5
+
+
+class RefreshStatus(StrEnum):
+    UNCHANGED = "UNCHANGED"
+    UPDATED = "UPDATED"
+    KEPT_EXISTING = "KEPT_EXISTING"
 
 
 class _QuestionType(StrEnum):
@@ -63,6 +69,8 @@ class GradingResult:
     market: QuestionTypeGrade
     dataset: QuestionTypeGrade
     brier_score_by_source: Mapping[str, float]
+    resolution_set_refresh: RefreshStatus
+    latest_resolution_date: date | None
     warnings: tuple[str, ...]
 
 
@@ -84,6 +92,14 @@ class _Outcome:
 @dataclass(frozen=True, slots=True)
 class _ResolutionSet:
     outcomes: tuple[_Outcome, ...]
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Refreshed[T]:
+    value: T
+    path: Path
+    status: RefreshStatus
     warnings: tuple[str, ...]
 
 
@@ -110,13 +126,13 @@ def grade(path: str | Path) -> GradingResult:
     forecast_due_date = _forecast_due_date(forecast_set)
 
     canonical_name = f"{forecast_due_date.isoformat()}_resolution_set.json"
-    resolution_set_content = _download._source.download_resolution_set(canonical_name)
-    resolution_set = _parse_resolution_set(resolution_set_content, forecast_due_date)
-    replace_atomically(
-        resolution_set_content,
+    refreshed_resolution_set = _refresh(
         workspace / _download._RESOLUTION_SET_STORE / canonical_name,
-        action="install the Resolution Set",
+        "the Resolution Set",
+        download=lambda: _download._source.download_resolution_set(canonical_name),
+        parse=lambda content: _parse_resolution_set(content, forecast_due_date),
     )
+    resolution_set = refreshed_resolution_set.value
 
     usable_forecasts = _usable_forecasts(forecast_set["forecasts"])
     scored, unresolved, imputed = _score(resolution_set.outcomes, usable_forecasts)
@@ -129,7 +145,12 @@ def grade(path: str | Path) -> GradingResult:
         market=market,
         dataset=dataset,
         brier_score_by_source=_brier_score_by_source(scored),
+        resolution_set_refresh=refreshed_resolution_set.status,
+        latest_resolution_date=max(
+            (forecast.outcome.resolution_date for forecast in scored), default=None
+        ),
         warnings=(
+            *refreshed_resolution_set.warnings,
             *resolution_set.warnings,
             *_imputed_share_warnings(market, dataset),
         ),
@@ -140,11 +161,55 @@ def grade(path: str | Path) -> GradingResult:
         forecast_set_sha256=hashlib.sha256(forecast_set_content).hexdigest(),
         question_set=forecast_set["question_set"],
         forecast_due_date=forecast_due_date,
+        resolution_set_path=refreshed_resolution_set.path,
     )
     replace_atomically(
         report, result.artifact_path, action="write the Grading Artifact"
     )
     return result
+
+
+def _refresh[T](
+    path: Path,
+    description: str,
+    *,
+    download: Callable[[], bytes],
+    parse: Callable[[bytes], T],
+) -> _Refreshed[T]:
+    """Download a workspace copy again, or fall back to the copy already there."""
+    try:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        existing = None
+    except OSError as error:
+        raise ToolkitError(f"Could not read {description} at {path}") from error
+
+    try:
+        content = download()
+        value = parse(content)
+    except ToolkitError as error:
+        if existing is None:
+            raise ToolkitError(
+                f"Could not refresh {description}, and the Forecast Workspace has "
+                f"no copy of it: {error}"
+            ) from error
+        try:
+            value = parse(existing)
+        except ToolkitError as existing_error:
+            raise ToolkitError(
+                f"Could not refresh {description} ({error}), and the copy at "
+                f"{path} is not usable: {existing_error}"
+            ) from existing_error
+        warning = (
+            f"Could not refresh {description}: {error}. Grading used the copy "
+            f"already in the Forecast Workspace, which may be out of date"
+        )
+        return _Refreshed(value, path, RefreshStatus.KEPT_EXISTING, (warning,))
+
+    if content == existing:
+        return _Refreshed(value, path, RefreshStatus.UNCHANGED, ())
+    replace_atomically(content, path, action=f"install {description}")
+    return _Refreshed(value, path, RefreshStatus.UPDATED, ())
 
 
 def _read_forecast_set(path: Path) -> bytes:
@@ -385,6 +450,7 @@ def _render_report(
     forecast_set_sha256: str,
     question_set: str,
     forecast_due_date: date,
+    resolution_set_path: Path,
 ) -> str:
     rows = "".join(
         f"| {question_type} | {grade.scored} | {grade.unresolved} | "
@@ -407,6 +473,12 @@ def _render_report(
         f"- Forecast Set SHA-256: `{forecast_set_sha256}`\n"
         f"- Question Set: {question_set}\n"
         f"- Forecast Due Date: {forecast_due_date.isoformat()}\n\n"
+        "## Data\n\n"
+        f"- Resolution Set Path: {resolution_set_path}\n"
+        "- Resolution Set Refresh: "
+        f"{_render_refresh(result.resolution_set_refresh)}\n"
+        "- Latest Resolution Date: "
+        f"{_render_date(result.latest_resolution_date)}\n\n"
         "## Brier Scores\n\n"
         "| Question type | Scored | Unresolved | Imputed | Brier Score |\n"
         "| --- | ---: | ---: | ---: | ---: |\n"
@@ -422,3 +494,13 @@ def _render_report(
 
 def _render_brier_score(value: float | None) -> str:
     return "unavailable" if value is None else f"{value:.4f}"
+
+
+def _render_refresh(status: RefreshStatus) -> str:
+    if status is RefreshStatus.KEPT_EXISTING:
+        return f"{status}. The refresh failed, so this copy may be out of date"
+    return status
+
+
+def _render_date(value: date | None) -> str:
+    return "unavailable" if value is None else value.isoformat()

@@ -232,6 +232,8 @@ def _grading_result(artifact_path: Path) -> forecastbench_toolkit.GradingResult:
         market=no_forecasts,
         dataset=no_forecasts,
         brier_score_by_source={},
+        resolution_set_refresh=forecastbench_toolkit.RefreshStatus.UPDATED,
+        latest_resolution_date=None,
         warnings=("Imputed Forecasts exceed ForecastBench's 5% limit",),
     )
 
