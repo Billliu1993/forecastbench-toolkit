@@ -89,6 +89,11 @@ FORECAST_SET: dict[str, Any] = {
 }
 
 RESOLUTION_SET_REQUEST = "resolution set 2026-07-19_resolution_set.json"
+IMPUTED_WARNING = (
+    "Imputed Forecasts are above ForecastBench's 5% limit: Market Questions 0/3 "
+    "(0.00%), Dataset Questions 1/3 (33.33%), all questions 1/6 (16.67%). "
+    "ForecastBench leaves this Forecast Set off the leaderboard"
+)
 
 
 def _resolution_set(resolutions: list[Any] = RESOLUTIONS) -> bytes:
@@ -186,7 +191,7 @@ def test_grades_a_hand_worked_forecast_set(
         "polymarket",
         "yfinance",
     ]
-    assert result.warnings == ()
+    assert result.warnings == (IMPUTED_WARNING,)
     with pytest.raises(FrozenInstanceError):
         setattr(result, "warnings", ())  # noqa: B010 - bypasses the static read-only check
 
@@ -212,7 +217,7 @@ def test_grades_a_hand_worked_forecast_set(
         "| polymarket | 0.0900 |\n"
         "| yfinance | 0.1000 |\n\n"
         "## Warnings\n\n"
-        "- None.\n"
+        f"- {IMPUTED_WARNING}\n"
     )
     assert forecast_set_path.read_bytes() == original_forecast_set
     assert (
@@ -276,6 +281,7 @@ def test_resolution_rows_from_an_unknown_source_are_left_out_with_a_warning(
             "The Resolution Set has 2 rows from unknown source 'oracle', "
             "which Grading leaves out"
         ),
+        IMPUTED_WARNING,
     )
     assert "- The Resolution Set has 2 rows from unknown source 'oracle'" in (
         result.artifact_path.read_text(encoding="utf-8")
@@ -344,3 +350,298 @@ def test_rejects_a_resolution_set_for_another_round(
 
     with pytest.raises(forecastbench_toolkit.ToolkitError, match="requested round"):
         forecastbench_toolkit.grade(forecast_set_path)
+
+
+def _dataset_forecast(
+    probability: Any = 0.6,
+    resolution_date: Any = "2026-07-26",
+    *,
+    source: Any = "yfinance",
+) -> dict[str, Any]:
+    return {
+        "id": "DATA",
+        "source": source,
+        "forecast": probability,
+        "resolution_date": resolution_date,
+    }
+
+
+def test_compares_source_in_lowercase(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecasts = [
+        {"id": "m1", "source": "Manifold", "forecast": 0.8, "resolution_date": None},
+        _dataset_forecast(source="YFINANCE"),
+    ]
+
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=forecasts,
+        resolutions=[RESOLUTIONS[0], RESOLUTIONS[3]],
+    )
+
+    assert result.market.imputed == 0
+    assert result.dataset.imputed == 0
+    assert dict(result.brier_score_by_source) == pytest.approx(
+        {"manifold": 0.04, "yfinance": 0.16}
+    )
+
+
+@pytest.mark.parametrize(
+    "forecast",
+    [
+        {"id": "DATA", "source": "yfinance", "resolution_date": "2026-07-26"},
+        _dataset_forecast(None),
+        _dataset_forecast("0.6"),
+        _dataset_forecast(True),
+        _dataset_forecast(float("nan")),
+        _dataset_forecast(float("inf")),
+        _dataset_forecast(-0.1),
+        _dataset_forecast(1.1),
+        _dataset_forecast(resolution_date="2026-07-27"),
+        _dataset_forecast(resolution_date=None),
+        _dataset_forecast(source="unknown-source"),
+        {"id": ["DATA", "RATE"], "source": "yfinance", "forecast": 0.6},
+        "not an object",
+    ],
+)
+def test_an_unusable_forecast_gets_an_imputed_forecast(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    forecast: Any,
+) -> None:
+    result = _grade(
+        monkeypatch, tmp_path, forecasts=[forecast], resolutions=[RESOLUTIONS[3]]
+    )
+
+    # The Imputed Forecast of 0.5 against a resolution of 1 scores (0.5 - 1)².
+    assert result.dataset.imputed == 1
+    assert result.dataset.brier_score == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    "probability", [0, 1, 0.0, 1.0], ids=["int-0", "int-1", "float-0", "float-1"]
+)
+def test_probabilities_at_the_bounds_are_usable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    probability: float,
+) -> None:
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=[_dataset_forecast(probability)],
+        resolutions=[RESOLUTIONS[3]],
+    )
+
+    assert result.dataset.imputed == 0
+    assert result.dataset.brier_score == pytest.approx((probability - 1) ** 2)
+
+
+def test_compares_dataset_resolution_dates_on_their_first_ten_characters(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=[_dataset_forecast(resolution_date="2026-07-26T00:00:00Z")],
+        resolutions=[RESOLUTIONS[3]],
+    )
+
+    assert result.dataset.imputed == 0
+    assert result.dataset.brier_score == pytest.approx(0.16)
+
+
+def test_leaves_combination_questions_out_of_scoring_and_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    combination = {
+        "id": ["m1", "m2"],
+        "source": "manifold",
+        "direction": [1, -1],
+        "resolution_date": "2026-08-01",
+        "resolved_to": 1.0,
+        "resolved": True,
+    }
+    forecasts = [
+        *FORECASTS,
+        {"id": ["m1", "m2"], "source": "manifold", "forecast": 0.1},
+    ]
+
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=forecasts,
+        resolutions=[*RESOLUTIONS, combination],
+    )
+
+    assert (result.market.scored, result.market.unresolved) == (2, 1)
+    assert result.market.imputed == 0
+    assert result.market.brier_score == pytest.approx(0.065)
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        _dataset_forecast(0.9),
+        _dataset_forecast(0.9, source="YFinance"),
+        _dataset_forecast(0.9, "2026-07-26T12:00:00"),
+    ],
+)
+def test_duplicate_dataset_question_forecasts_raise(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    duplicate: dict[str, Any],
+) -> None:
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match=(
+            "Forecast rows 1 and 3 are duplicate Dataset Question Forecasts for "
+            "source 'yfinance', id 'DATA', resolution date '2026-07-26'"
+        ),
+    ):
+        _grade(
+            monkeypatch,
+            tmp_path,
+            forecasts=[_dataset_forecast(), FORECASTS[0], duplicate],
+        )
+
+    assert not (tmp_path / ".forecastbench" / "grading").exists()
+
+
+def test_an_unusable_duplicate_dataset_question_forecast_is_dropped_first(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=[_dataset_forecast(1.5), _dataset_forecast(0.6)],
+        resolutions=[RESOLUTIONS[3]],
+    )
+
+    assert result.dataset.imputed == 0
+    assert result.dataset.brier_score == pytest.approx(0.16)
+
+
+def test_the_first_usable_market_question_forecast_is_scored(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecasts = [
+        {"id": "m1", "source": "manifold", "forecast": 1.5, "resolution_date": None},
+        {"id": "m1", "source": "manifold", "forecast": 0.8, "resolution_date": None},
+        {"id": "m1", "source": "manifold", "forecast": 0.1, "resolution_date": None},
+    ]
+
+    result = _grade(
+        monkeypatch, tmp_path, forecasts=forecasts, resolutions=[RESOLUTIONS[0]]
+    )
+
+    assert result.market.brier_score == pytest.approx(0.04)
+
+
+def _market_resolutions(resolved: int, unresolved: int = 0) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"q{number}",
+            "source": "polymarket",
+            "direction": None,
+            "resolution_date": "2026-08-01",
+            "resolved_to": 1.0,
+            "resolved": number < resolved,
+        }
+        for number in range(resolved + unresolved)
+    ]
+
+
+def _market_forecasts(count: int, *, skip: int = 0) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"q{number}",
+            "source": "polymarket",
+            "forecast": 0.9,
+            "resolution_date": None,
+        }
+        for number in range(skip, count)
+    ]
+
+
+def test_imputed_forecasts_at_the_5_percent_limit_give_no_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # 1 Imputed Forecast in 20 Market Question rows is exactly 5%. The open
+    # question counts toward the 20.
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=_market_forecasts(20, skip=1),
+        resolutions=_market_resolutions(resolved=19, unresolved=1),
+    )
+
+    assert (result.market.scored, result.market.unresolved) == (19, 1)
+    assert result.market.imputed == 1
+    assert result.warnings == ()
+    assert "## Warnings\n\n- None.\n" in result.artifact_path.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_imputed_forecasts_above_the_5_percent_limit_give_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # The second omitted Forecast is on an open Market Question, which
+    # ForecastBench still counts toward the limit.
+    forecasts = _market_forecasts(19, skip=1)
+    resolutions = _market_resolutions(resolved=19, unresolved=1)
+    dataset_rows = [
+        {**RESOLUTIONS[3], "resolution_date": f"2026-07-{day}"} for day in range(20, 31)
+    ]
+    dataset_forecasts = [
+        _dataset_forecast(resolution_date=f"2026-07-{day}") for day in range(20, 31)
+    ]
+
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=[*forecasts, *dataset_forecasts],
+        resolutions=[*resolutions, *dataset_rows],
+    )
+
+    warning = (
+        "Imputed Forecasts are above ForecastBench's 5% limit: Market Questions "
+        "2/20 (10.00%), Dataset Questions 0/11 (0.00%), all questions 2/31 "
+        "(6.45%). ForecastBench leaves this Forecast Set off the leaderboard"
+    )
+    assert result.warnings == (warning,)
+    assert f"- {warning}\n" in result.artifact_path.read_text(encoding="utf-8")
+
+
+def test_grades_a_forecast_set_that_fails_submission_preflight(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    forecast_set_path = tmp_path / "my forecasts.json"
+    forecast_set_path.write_text(
+        json.dumps(
+            {
+                "question_set": "2026-07-19-llm.json",
+                "forecasts": FORECASTS,
+                "unexpected_field": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_download, "_source", FakeSource())
+
+    result = forecastbench_toolkit.grade(forecast_set_path)
+
+    assert result.artifact_path.name == "my forecasts.grading.md"
+    assert result.market.brier_score == pytest.approx(0.065)

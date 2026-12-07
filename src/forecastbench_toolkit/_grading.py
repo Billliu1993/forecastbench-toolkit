@@ -20,6 +20,7 @@ from ._files import replace_atomically
 
 _GRADING_STORE = Path(".forecastbench/grading")
 _IMPUTED_FORECAST = 0.5
+_IMPUTED_LIMIT_PERCENT = 5
 
 
 class _QuestionType(StrEnum):
@@ -119,16 +120,19 @@ def grade(path: str | Path) -> GradingResult:
 
     usable_forecasts = _usable_forecasts(forecast_set["forecasts"])
     scored, unresolved, imputed = _score(resolution_set.outcomes, usable_forecasts)
+    market = _question_type_grade(_QuestionType.MARKET, scored, unresolved, imputed)
+    dataset = _question_type_grade(_QuestionType.DATASET, scored, unresolved, imputed)
     result = GradingResult(
         artifact_path=(
             workspace / _GRADING_STORE / f"{forecast_set_path.stem}.grading.md"
         ),
-        market=_question_type_grade(_QuestionType.MARKET, scored, unresolved, imputed),
-        dataset=_question_type_grade(
-            _QuestionType.DATASET, scored, unresolved, imputed
-        ),
+        market=market,
+        dataset=dataset,
         brier_score_by_source=_brier_score_by_source(scored),
-        warnings=resolution_set.warnings,
+        warnings=(
+            *resolution_set.warnings,
+            *_imputed_share_warnings(market, dataset),
+        ),
     )
     report = _render_report(
         result,
@@ -250,8 +254,13 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
+    """Keep the Forecasts that ForecastBench's preparation step keeps.
+
+    Follows src/resolve/_prepare.py at ForecastBench commit 6409c5a.
+    """
     usable: dict[_MatchKey, float] = {}
-    for forecast in forecasts:
+    dataset_rows: dict[_MatchKey, int] = {}
+    for row_number, forecast in enumerate(forecasts, start=1):
         if not isinstance(forecast, dict):
             continue
         identifier = forecast.get("id")
@@ -259,8 +268,9 @@ def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
         probability = forecast.get("forecast")
         if type(identifier) is not str or type(source) is not str:
             continue
+        source = source.lower()
         question_type = _SOURCE_TYPES.get(source)
-        if question_type is None or not _is_finite_number(probability):
+        if question_type is None or not _is_probability(probability):
             continue
         if question_type is _QuestionType.MARKET:
             usable.setdefault((source, identifier, None), float(probability))
@@ -268,8 +278,21 @@ def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
         resolution_date = forecast.get("resolution_date")
         if type(resolution_date) is not str:
             continue
-        usable[(source, identifier, resolution_date)] = float(probability)
+        key = (source, identifier, resolution_date[:10])
+        if key in dataset_rows:
+            raise ToolkitError(
+                f"Forecast rows {dataset_rows[key]} and {row_number} are duplicate "
+                f"Dataset Question Forecasts for source {source!r}, id "
+                f"{identifier!r}, resolution date {key[2]!r}. ForecastBench rejects "
+                "a Forecast Set with duplicate Dataset Question Forecasts"
+            )
+        dataset_rows[key] = row_number
+        usable[key] = float(probability)
     return usable
+
+
+def _is_probability(value: Any) -> bool:
+    return _is_finite_number(value) and 0 <= value <= 1
 
 
 def _score(
@@ -310,6 +333,40 @@ def _question_type_grade(
         imputed=imputed[question_type],
         brier_score=fmean(brier_scores) if brier_scores else None,
     )
+
+
+def _imputed_share_warnings(
+    market: QuestionTypeGrade, dataset: QuestionTypeGrade
+) -> tuple[str, ...]:
+    shares = [
+        (label, grade.imputed, grade.scored + grade.unresolved)
+        for label, grade in (
+            ("Market Questions", market),
+            ("Dataset Questions", dataset),
+        )
+    ]
+    shares.append(
+        (
+            "all questions",
+            market.imputed + dataset.imputed,
+            sum(total for _, _, total in shares),
+        )
+    )
+    if all(
+        imputed * 100 <= total * _IMPUTED_LIMIT_PERCENT for _, imputed, total in shares
+    ):
+        return ()
+    rendered = ", ".join(
+        f"{label} {imputed}/{total} ({imputed / total:.2%})"
+        for label, imputed, total in shares
+        if total
+    )
+    warning = (
+        f"Imputed Forecasts are above ForecastBench's {_IMPUTED_LIMIT_PERCENT}% "
+        f"limit: {rendered}. ForecastBench leaves this Forecast Set off the "
+        "leaderboard"
+    )
+    return (warning,)
 
 
 def _brier_score_by_source(scored: list[_ScoredForecast]) -> Mapping[str, float]:

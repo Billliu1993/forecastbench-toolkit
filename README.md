@@ -233,9 +233,15 @@ Grading scores every resolved row in the Resolution Set:
 
 - Each Forecast gets a Brier Score of `(forecast - resolved_to)²`. Lower is better.
 - A Market Question Forecast matches on source and id. Its `resolution_date` is ignored.
-- A Dataset Question Forecast matches on source, id, and resolution date. Each requested resolution date is a separate Forecast.
-- A row with no matching Forecast gets an Imputed Forecast of 0.5, as ForecastBench does.
+- A Dataset Question Forecast matches on source, id, and the first ten characters of its resolution date. Each requested resolution date is a separate Forecast.
+- Sources are compared in lowercase.
+- A row with no usable Forecast gets an Imputed Forecast of 0.5, as ForecastBench does. A Forecast is unusable when its probability is missing, is not a number, or is outside 0 to 1, or when a Dataset Question Forecast names a resolution date that the round did not request.
 - An unresolved Market Question is counted but not scored. Its current market price is ignored.
+- Combination questions, whose id is a list, are left out.
+
+ForecastBench rejects a Forecast Set that has two Dataset Question Forecasts for the same source, id, and resolution date, so Grading stops with an error for one. When a Market Question has more than one usable Forecast, Grading scores the first.
+
+ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its Forecasts are Imputed Forecasts. Grading counts the share among resolved Dataset Question rows and all Market Question rows, for each question type and overall, and adds a warning when any share is above 5%.
 
 ## 7. Read the Grading Artifact
 
