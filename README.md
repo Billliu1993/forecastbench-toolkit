@@ -260,6 +260,8 @@ For each question type, Grading uses the scored rows that have Question Difficul
 
 The overall Brier Index applies step 3 to the mean of the Market Question and Dataset Question rescaled scores, so the two question types have equal weight.
 
+ForecastBench's preliminary leaderboard lists a round before the round joins the tournament leaderboard, and it shows only the Dataset Brier Index. To compare with a number from the preliminary leaderboard, use the Dataset Questions row.
+
 A resolved row without Question Difficulty counts toward the Brier Score but not the Brier Index. The Grading Artifact shows both counts.
 
 The Brier Index is `unavailable`, and a warning says why, in these cases:
