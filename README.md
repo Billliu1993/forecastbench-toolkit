@@ -1,6 +1,6 @@
 # ForecastBench Toolkit
 
-ForecastBench Toolkit downloads round-specific Question Sets and Resolution Sets, and runs Submission Preflight on a Forecast Set before submission. It requires Python 3.12 or newer and has no runtime dependency outside the Python standard library.
+ForecastBench Toolkit downloads round-specific Question Sets and Resolution Sets, runs Submission Preflight on a Forecast Set before submission, and grades a submitted Forecast Set as its questions resolve. It requires Python 3.12 or newer and has no runtime dependency outside the Python standard library.
 
 ## Install
 
@@ -73,7 +73,7 @@ CLI examples below use `uv run fbtk ...` for the project-dependency mode. After 
 
 ## Forecast Workspace
 
-The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should own the managed Question Sets, Resolution Sets, and Validation Artifacts; behavior never depends on the toolkit source checkout or installation directory.
+The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should own the managed Question Sets, Resolution Sets, Validation Artifacts, and Grading Artifacts; behavior never depends on the toolkit source checkout or installation directory.
 
 Runtime artifacts stay under that workspace:
 
@@ -84,6 +84,8 @@ Runtime artifacts stay under that workspace:
 │   │   └── <forecast_due_date>-llm.json
 │   └── resolution_sets/
 │       └── <forecast_due_date>_resolution_set.json
+├── grading/
+│   └── <forecast-set-stem>.grading.md
 └── validation/
     └── <forecast-set-stem>.validation.md
 ```
@@ -198,6 +200,54 @@ Open the returned `.validation.md` file before submission. It records the toolki
 
 The artifact omits raw Forecast reasoning and other raw payload values so it can be shared for review without duplicating that content. Re-running Submission Preflight for the same Forecast Set atomically replaces the artifact at the same stable path.
 
+## 6. Grade a submitted Forecast Set
+
+Grading scores a submitted Forecast Set by the rules of ForecastBench's leaderboard. Run it after ForecastBench publishes the round's Resolution Set, and again as more questions resolve.
+
+CLI:
+
+```console
+uv run fbtk grade 2024-03-15.example_org.1.json
+```
+
+The command prints `GRADED` and the Grading Artifact path, for example:
+
+```text
+GRADED /path/to/forecast-repository/.forecastbench/grading/2024-03-15.example_org.1.grading.md
+```
+
+Python:
+
+```python
+from forecastbench_toolkit import grade
+
+result = grade("2024-03-15.example_org.1.json")
+print(result.market.brier_score, result.dataset.brier_score)
+```
+
+Grading reads the round from the Forecast Set's `question_set` field, which must name a canonical Question Set such as `2024-03-15-llm.json`. It does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
+
+Each run downloads the round's Resolution Set from `forecastingresearch/forecastbench-datasets` on GitHub and stores it under `.forecastbench/datasets/resolution_sets/`. Grading sends nothing anywhere. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
+
+Grading scores every resolved row in the Resolution Set:
+
+- Each Forecast gets a Brier Score of `(forecast - resolved_to)²`. Lower is better.
+- A Market Question Forecast matches on source and id. Its `resolution_date` is ignored.
+- A Dataset Question Forecast matches on source, id, and resolution date. Each requested resolution date is a separate Forecast.
+- A row with no matching Forecast gets an Imputed Forecast of 0.5, as ForecastBench does.
+- An unresolved Market Question is counted but not scored. Its current market price is ignored.
+
+## 7. Read the Grading Artifact
+
+Open the returned `.grading.md` file. It has these sections:
+
+- **Forecast Set** gives the Forecast Set path, its SHA-256 hash, its Question Set, and the round's forecast due date.
+- **Brier Scores** has one row for Market Questions and one for Dataset Questions. **Scored** counts the resolved Forecasts. **Unresolved** counts the Market Questions that are still open. **Imputed** counts the rows that got an Imputed Forecast. **Brier Score** is the mean Brier Score of the scored rows, or `unavailable` when none resolved.
+- **Brier Score by source** gives the mean Brier Score for each source, such as `acled` or `polymarket`.
+- **Warnings** lists anything that affects how you read the numbers.
+
+Grading again replaces the Grading Artifact for that Forecast Set. Warnings never change the exit code. `grade` returns the same numbers in a `GradingResult`.
+
 ## Outcomes and exit codes
 
 | Outcome | Meaning | CLI exit code |
@@ -207,6 +257,7 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 | `PASS` | Submission Preflight completed with no errors or warnings. | `0` |
 | `PASS_WITH_WARNINGS` | Submission Preflight completed with one or more warnings and no errors; review the artifact before submission. | `0` |
 | `FAIL` | Submission Preflight completed with at least one error; the artifact contains the findings. | `1` |
+| `GRADED` | Grading completed and wrote the Grading Artifact, with or without warnings. | `0` |
 | Operational error or invalid CLI usage | The operation could not complete, or the invocation was invalid; CLI errors are written to standard error. | `2` |
 
 `FAIL` is a completed assessment, not an execution failure. Missing Forecast Sets, malformed Forecast Set JSON, missing cached Question Sets, and submission-readiness findings return `FAIL` whenever the Validation Artifact can be written. Python callers receive the result statuses above and catch the single public `ToolkitError` for operational failures.
@@ -221,9 +272,9 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 
 ## Version-one boundaries
 
-Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, Question Set force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. Resolution Set support is limited to downloading one explicitly dated artifact: there is no latest selection, round discovery, batch or date-range retrieval, row-level validation, scoring, or Submission Preflight integration. The toolkit does not generate Forecasts, upload submissions, manage credentials, or modify `.gitignore`.
+Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, Question Set force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. Resolution Set downloads take one explicitly dated artifact: there is no latest selection, round discovery, batch or date-range retrieval, row-level validation, or Submission Preflight integration. Grading takes one Forecast Set at a time and does not combine rounds, report confidence intervals, or rank teams. The toolkit does not generate Forecasts, upload submissions, manage credentials, or modify `.gitignore`.
 
-The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, and `ValidationStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
+The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, `grade`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, and `QuestionTypeGrade`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
 
 ## Development
 
