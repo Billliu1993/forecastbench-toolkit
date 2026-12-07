@@ -1064,9 +1064,9 @@ def test_unreadable_cached_question_set_is_an_operational_error(
             ),
         ),
         (
-            "2026-07-19.anonymous-9.1.json",
-            "Anonymous 9",
-            "Filename Organization Slug 'anonymous-9' must match 'anonymous_9'",
+            "2026-07-19.team-7.1.json",
+            "Team 7",
+            "Filename Organization Slug 'team-7' must match 'team_7'",
         ),
         (
             "2026-07-19.acme_inc.0.json",
@@ -1109,7 +1109,7 @@ def test_filename_structure_date_slug_and_submission_number_are_reported(
 @pytest.mark.parametrize(
     ("organization", "slug", "submission_number"),
     [
-        ("Anonymous 9", "anonymous_9", "1"),
+        ("Team 7", "team_7", "1"),
         ("ACME, Inc.", "acme_inc", "2"),
         ("__Example / Lab!!", "example_lab", "3"),
         ("Co-op 42", "co-op_42", "1"),
