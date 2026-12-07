@@ -271,7 +271,11 @@ def _parse_forecast_set(content: bytes) -> dict[str, Any]:
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=_reject_non_standard_numeric_constant,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except _ForecastSetIncompatibility:
+        raise
+    # ValueError covers JSONDecodeError, UnicodeDecodeError, and an integer of
+    # more than 4300 digits.
+    except (ValueError, RecursionError) as error:
         raise _ForecastSetIncompatibility(
             "The Forecast Set contains malformed JSON"
         ) from error
@@ -583,7 +587,7 @@ def _parse_json_object(
 ) -> dict[str, Any]:
     try:
         document = json.loads(content)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(f"Could not read the {description} at {path}") from error
     if not isinstance(document, dict):
         raise ToolkitError(f"The {description} must be a JSON object")

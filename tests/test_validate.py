@@ -176,12 +176,22 @@ def test_does_not_use_question_set_outside_current_forecast_workspace(
     )
 
 
+UNREADABLE_JSON = [
+    pytest.param(b'{"organization": "ACME, Inc.",', id="truncated"),
+    pytest.param(b'{"organization": ' + b"1" * 5000 + b"}", id="5000-digit-integer"),
+    pytest.param(
+        b'{"forecasts": ' + b"[" * 100000 + b"]" * 100000 + b"}", id="deeply-nested"
+    ),
+]
+
+
+@pytest.mark.parametrize("malformed_content", UNREADABLE_JSON)
 def test_malformed_forecast_set_returns_fail_artifact_without_rewriting_input(
+    malformed_content: bytes,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    malformed_content = b'{"organization": "ACME, Inc.",'
     forecast_set_path.write_bytes(malformed_content)
     monkeypatch.chdir(tmp_path)
 
@@ -1019,6 +1029,24 @@ def test_missing_exact_question_set_returns_actionable_fail_artifact(
     assert "## Warnings\n\n- None." in report
 
 
+@pytest.mark.parametrize("unreadable_content", UNREADABLE_JSON)
+def test_unreadable_cached_question_set_is_an_operational_error(
+    unreadable_content: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_set_path = _cache_question_set(tmp_path)
+    question_set_path.write_bytes(unreadable_content)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError, match="Could not read the Question Set"
+    ):
+        forecastbench_toolkit.validate(forecast_set_path)
+
+
 @pytest.mark.parametrize(
     ("filename", "organization", "expected_finding"),
     [
@@ -1036,9 +1064,9 @@ def test_missing_exact_question_set_returns_actionable_fail_artifact(
             ),
         ),
         (
-            "2026-07-19.anonymous-9.1.json",
-            "Anonymous 9",
-            "Filename Organization Slug 'anonymous-9' must match 'anonymous_9'",
+            "2026-07-19.team-7.1.json",
+            "Team 7",
+            "Filename Organization Slug 'team-7' must match 'team_7'",
         ),
         (
             "2026-07-19.acme_inc.0.json",
@@ -1081,7 +1109,7 @@ def test_filename_structure_date_slug_and_submission_number_are_reported(
 @pytest.mark.parametrize(
     ("organization", "slug", "submission_number"),
     [
-        ("Anonymous 9", "anonymous_9", "1"),
+        ("Team 7", "team_7", "1"),
         ("ACME, Inc.", "acme_inc", "2"),
         ("__Example / Lab!!", "example_lab", "3"),
         ("Co-op 42", "co-op_42", "1"),
