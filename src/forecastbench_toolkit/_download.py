@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from http.client import HTTPException
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
@@ -35,6 +36,7 @@ _QUESTION_DIFFICULTY_URL = (
 _QUESTION_DIFFICULTY_PATH = (
     Path(".forecastbench/datasets/question_fixed_effects") / _QUESTION_DIFFICULTY_NAME
 )
+_USER_AGENT = f"forecastbench-toolkit/{version('forecastbench-toolkit')}"
 _INVALID_LATEST_POINTER = (
     "The GitHub latest pointer does not identify a canonical Question Set"
 )
@@ -93,7 +95,7 @@ class _GitHubSource:
         )
 
     def _download(self, url: str, *, description: str) -> bytes:
-        request = Request(url, headers={"User-Agent": "forecastbench-toolkit/0.1.0"})
+        request = Request(url, headers={"User-Agent": _USER_AGENT})
         try:
             with urlopen(request, timeout=30) as response:
                 if response.status != 200:

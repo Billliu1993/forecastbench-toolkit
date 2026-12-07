@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from datetime import date
+from importlib.metadata import version
 from pathlib import Path
+from typing import Self
+from urllib.request import Request
 
 import pytest
 
@@ -245,3 +248,41 @@ def test_atomic_replace_failure_preserves_resolution_set_and_leaves_no_partial(
 
     assert destination.read_bytes() == existing_content
     assert list(destination.parent.iterdir()) == [destination]
+
+
+def test_github_download_identifies_the_installed_toolkit_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    requests: list[Request] = []
+
+    class CannedResponse:
+        status = 200
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return RESOLUTION_SET
+
+    def fake_urlopen(request: Request, timeout: float) -> CannedResponse:
+        requests.append(request)
+        return CannedResponse()
+
+    monkeypatch.setattr(_download, "urlopen", fake_urlopen)
+
+    forecastbench_toolkit.download_resolution_set(date(2026, 7, 19))
+
+    [request] = requests
+    assert request.full_url.startswith("https://raw.githubusercontent.com/")
+    assert request.full_url.endswith(
+        "/forecastbench-datasets/main/datasets/resolution_sets/"
+        "2026-07-19_resolution_set.json"
+    )
+    assert request.get_header("User-agent") == (
+        f"forecastbench-toolkit/{version('forecastbench-toolkit')}"
+    )
