@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(gh pr merge *)"
+    ]
+  },
+  "enabledPlugins": {
+    "pstack@cursor-plugins": true
+  },
+  "extraKnownMarketplaces": {
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins"
+      },
+      "autoUpdate": true
+    }
+  }
+}
