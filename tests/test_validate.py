@@ -176,12 +176,28 @@ def test_does_not_use_question_set_outside_current_forecast_workspace(
     )
 
 
+UNREADABLE_JSON = [
+    pytest.param(b'{"organization": "ACME, Inc.",', id="truncated"),
+    pytest.param(
+        b'{"organization": ' + b"1" * 5000 + b"}",
+        id="5000-digit-integer",
+        marks=pytest.mark.xfail(strict=True, raises=ValueError),
+    ),
+    pytest.param(
+        b'{"forecasts": ' + b"[" * 100000 + b"]" * 100000 + b"}",
+        id="deeply-nested",
+        marks=pytest.mark.xfail(strict=True, raises=RecursionError),
+    ),
+]
+
+
+@pytest.mark.parametrize("malformed_content", UNREADABLE_JSON)
 def test_malformed_forecast_set_returns_fail_artifact_without_rewriting_input(
+    malformed_content: bytes,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
-    malformed_content = b'{"organization": "ACME, Inc.",'
     forecast_set_path.write_bytes(malformed_content)
     monkeypatch.chdir(tmp_path)
 
@@ -1017,6 +1033,24 @@ def test_missing_exact_question_set_returns_actionable_fail_artifact(
     assert "exact Question Set '2026-07-19-llm.json' is not cached" in report
     assert "download it before rerunning Submission Preflight" in report
     assert "## Warnings\n\n- None." in report
+
+
+@pytest.mark.parametrize("unreadable_content", UNREADABLE_JSON)
+def test_unreadable_cached_question_set_is_an_operational_error(
+    unreadable_content: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_set_path = _cache_question_set(tmp_path)
+    question_set_path.write_bytes(unreadable_content)
+    forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
+    forecast_set_path.write_text(json.dumps(FORECAST_SET), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError, match="Could not read the Question Set"
+    ):
+        forecastbench_toolkit.validate(forecast_set_path)
 
 
 @pytest.mark.parametrize(
