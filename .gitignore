@@ -224,5 +224,6 @@ __marimo__/
 .agents/skills/
 .claude/skills/
 
-# Claude Code per-user settings
+# Claude Code per-user settings and instructions
 .claude/settings.local.json
+CLAUDE.local.md

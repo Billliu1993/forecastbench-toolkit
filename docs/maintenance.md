@@ -1,18 +1,49 @@
 # Maintaining the agent setup
 
-This guide covers the agent skills installed from [mattpocock/skills](https://github.com/mattpocock/skills) and the pstack plugin. The skills CLI needs Node.js 22.20 or later.
+This guide covers the maintainer's coding-agent setup: the skills installed from [mattpocock/skills](https://github.com/mattpocock/skills), the pstack plugin, and the personal agent instructions in [docs/agents/maintainer.md](agents/maintainer.md). Contributors don't need any of it. The skills CLI needs Node.js 22.20 or later.
 
 The skill files live in `.agents/skills/` for Codex, with links in `.claude/skills/` for Claude Code. Git ignores both folders. [skills-lock.json](../skills-lock.json) is the committed record: it pins each skill to an upstream commit and a content hash.
 
-## Restore the skills after a clone
+## Set up a machine
 
-Run this from the repo root:
+Do these steps once per clone, from the repo root. The two files in steps 2 and 3 are gitignored, so a clone doesn't have them.
 
-```bash
-npx skills install -a codex -a claude-code
-```
+1. Restore the skills. The CLI fetches the commit recorded for each skill, so you get the files the lock describes:
 
-The CLI fetches the commit recorded for each skill, so you get the same files as the lock describes.
+   ```bash
+   npx skills install -a codex -a claude-code
+   ```
+
+2. Create `CLAUDE.local.md`, so that Claude Code loads the maintainer instructions after `AGENTS.md`:
+
+   ```bash
+   printf '@docs/agents/maintainer.md\n' > CLAUDE.local.md
+   ```
+
+3. Create `.claude/settings.local.json`. It turns on pstack with auto-update and asks before `gh pr merge`:
+
+   ```json
+   {
+     "permissions": {
+       "ask": ["Bash(gh pr merge *)"]
+     },
+     "enabledPlugins": {
+       "pstack@cursor-plugins": true
+     },
+     "extraKnownMarketplaces": {
+       "cursor-plugins": {
+         "source": { "source": "github", "repo": "cursor/plugins" },
+         "autoUpdate": true
+       }
+     }
+   }
+   ```
+
+   If the file already exists, merge these keys into it.
+
+4. Start Claude Code and run `/memory`. Check that the list shows `AGENTS.md` and `docs/agents/maintainer.md`.
+
+Codex reads `AGENTS.md` only. It has no local file that adds to `AGENTS.md`: `AGENTS.override.md` replaces it.
 
 ## Update the skills
 
@@ -47,8 +78,8 @@ npx skills add mattpocock/skills -a codex -a claude-code -y -s <name>
 npx skills remove -y <name>
 ```
 
-Commit the changed `skills-lock.json`. If the skill appears in [AGENTS.md](../AGENTS.md), update that file in the same commit.
+Commit the changed `skills-lock.json`. If the skill appears in [docs/agents/maintainer.md](agents/maintainer.md), update that file in the same commit.
 
 ## pstack
 
-pstack is a Claude Code plugin from the `cursor-plugins` marketplace. [.claude/settings.json](../.claude/settings.json) turns it on for sessions in this repo and turns on auto-update for the marketplace. A new version loads in the next session. The releases are the commits under [cursor/plugins/pstack](https://github.com/cursor/plugins/commits/main/pstack).
+pstack is a Claude Code plugin from the `cursor-plugins` marketplace. `.claude/settings.local.json` turns it on for your sessions in this repo and turns on auto-update for the marketplace (see [Set up a machine](#set-up-a-machine)). A new version loads in the next session. The releases are the commits under [cursor/plugins/pstack](https://github.com/cursor/plugins/commits/main/pstack).
