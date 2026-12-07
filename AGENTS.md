@@ -18,8 +18,6 @@ ForecastBench Toolkit is a Python package and the `fbtk` CLI. It downloads Quest
 
 - **Text for people**, however short, such as docs, READMEs, PR bodies, commit messages, and issues: before you write or review it, read the `pstack:technical-writing` skill, and before you finish, read the `pstack:unslop` skill.
 - **Text for agents**, such as skills, `AGENTS.md`, and `CLAUDE.md`: use the `writing-for-agents` skill instead.
-- Write each prose paragraph or list item on a single physical line; do not hard-wrap sentences to a fixed column.
-- Keep structural line breaks for headings, lists, tables, and fenced code blocks.
 
 ## Agent skills
 
