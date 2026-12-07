@@ -2,6 +2,8 @@
 
 ForecastBench Toolkit is a Python package and the `fbtk` command for ForecastBench participants. It downloads a round's Question Set and Resolution Set, runs Submission Preflight on a Forecast Set before you submit it, and grades a submitted Forecast Set as its questions resolve. It needs Python 3.12 or newer and has no runtime dependency outside the Python standard library.
 
+The toolkit is an independent project. It is not affiliated with or endorsed by ForecastBench or the Forecasting Research Institute.
+
 ## Install
 
 Install from the public GitHub repository and name an exact release tag, such as `v0.1.1`. A branch or a floating tag does not give a reproducible installation.
@@ -343,3 +345,9 @@ The repository uses `uv` and a small Makefile:
 Coding agents read [AGENTS.md](AGENTS.md). The maintainer's own agent setup, with pinned skills and personal instructions, is in [docs/maintenance.md](docs/maintenance.md). Contributors don't need it.
 
 Maintainers publish each release with a Git tag, following the [release procedure](docs/releasing.md).
+
+## License
+
+The toolkit is licensed under the [MIT License](LICENSE).
+
+The datasets that the toolkit downloads, such as Question Sets, Resolution Sets, and the Question Difficulty file, come from ForecastBench's [`forecastbench-datasets`](https://github.com/forecastingresearch/forecastbench-datasets) repository. They are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The toolkit does not include them. If you share a downloaded dataset, credit ForecastBench and keep the CC BY-SA 4.0 license.
