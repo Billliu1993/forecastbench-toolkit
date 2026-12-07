@@ -15,7 +15,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "pytest>=9.1.1",
-    "ruff>=0.15.22",
-    "ty>=0.0.61",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
 ]

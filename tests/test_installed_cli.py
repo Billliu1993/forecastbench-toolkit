@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-
 QUESTION_SET = {
     "forecast_due_date": "2026-07-19",
     "question_set": "2026-07-19-llm.json",

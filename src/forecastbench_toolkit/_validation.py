@@ -214,8 +214,10 @@ def validate(path: str | Path) -> ValidationResult:
             ValidationStatus.FAIL,
             [
                 *forecast_errors,
-                f"The exact Question Set {question_set_name!r} is not cached; "
-                "download it before rerunning Submission Preflight",
+                (
+                    f"The exact Question Set {question_set_name!r} is not cached; "
+                    "download it before rerunning Submission Preflight"
+                ),
             ],
             warnings,
         )
@@ -443,8 +445,10 @@ def _filename_errors(
     match = _FORECAST_SET_FILENAME.fullmatch(filename)
     if match is None:
         return [
-            "The Forecast Set filename must exactly follow "
-            "<forecast_due_date>.<organization_slug>.<N>.json"
+            (
+                "The Forecast Set filename must exactly follow "
+                "<forecast_due_date>.<organization_slug>.<N>.json"
+            )
         ]
 
     forecast_due_date = question_set.get("forecast_due_date")
@@ -571,15 +575,14 @@ def _write_validation_artifact(artifact_path: Path, report: str) -> None:
     temporary_path: Path | None = None
     try:
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_file = tempfile.NamedTemporaryFile(
+        with tempfile.NamedTemporaryFile(
             mode="wb",
             dir=artifact_path.parent,
             prefix=f".{artifact_path.name}.",
             suffix=".tmp",
             delete=False,
-        )
-        temporary_path = Path(temporary_file.name)
-        with temporary_file:
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
             temporary_file.write(report.encode("utf-8"))
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
@@ -638,9 +641,11 @@ def _compatibility_result(
         if isinstance(identifier, list):
             return _CompatibilityResult(
                 errors=[
-                    f"Question Set question {question_number} uses an unsupported "
-                    "legacy combination identifier; current Forecast identities "
-                    "require string ids"
+                    (
+                        f"Question Set question {question_number} uses an unsupported "
+                        "legacy combination identifier; current Forecast identities "
+                        "require string ids"
+                    )
                 ],
                 warnings=[],
                 market=_Coverage(covered=0, expected=0),

@@ -4,11 +4,10 @@ import os
 from datetime import date
 from pathlib import Path
 
-import forecastbench_toolkit
 import pytest
-from forecastbench_toolkit import DownloadStatus
-from forecastbench_toolkit import _download
 
+import forecastbench_toolkit
+from forecastbench_toolkit import DownloadStatus, _download
 
 QUESTION_SET = b"""{
   "forecast_due_date": "2026-07-19",
