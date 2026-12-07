@@ -4,10 +4,10 @@ from dataclasses import FrozenInstanceError
 from datetime import date
 from pathlib import Path
 
-import forecastbench_toolkit
 import pytest
-from forecastbench_toolkit import _download
 
+import forecastbench_toolkit
+from forecastbench_toolkit import _download
 
 RESOLUTION_SET = b"""{
   "forecast_due_date": "2026-07-19",
@@ -73,7 +73,7 @@ def test_downloads_requested_resolution_set_to_current_forecast_workspace(
     assert expected_path.read_bytes() == RESOLUTION_SET
     assert source.requested_resolution_set == "2026-07-19_resolution_set.json"
     with pytest.raises(FrozenInstanceError):
-        setattr(result, "path", tmp_path)
+        setattr(result, "path", tmp_path)  # noqa: B010 - bypasses the static read-only check
 
 
 def test_rejects_a_different_round_before_replacing_resolution_set(

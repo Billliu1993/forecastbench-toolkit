@@ -10,7 +10,6 @@ import pytest
 
 import forecastbench_toolkit
 
-
 QUESTION_SET = {
     "forecast_due_date": "2026-07-19",
     "question_set": "2026-07-19-llm.json",
@@ -1031,8 +1030,10 @@ def test_missing_exact_question_set_returns_actionable_fail_artifact(
         (
             "2026-07-20.acme_inc.1.json",
             "ACME, Inc.",
-            "Filename date '2026-07-20' must match Question Set forecast due date "
-            "'2026-07-19'",
+            (
+                "Filename date '2026-07-20' must match Question Set forecast due date "
+                "'2026-07-19'"
+            ),
         ),
         (
             "2026-07-19.anonymous-9.1.json",

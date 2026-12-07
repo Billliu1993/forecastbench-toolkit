@@ -23,17 +23,3 @@
 
 - Write each prose paragraph or list item on a single physical line; do not hard-wrap sentences to a fixed column.
 - Keep structural line breaks for headings, lists, tables, and fenced code blocks.
-
-## Agent skills
-
-### Issue tracker
-
-Issues are tracked as local Markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Triage states use the five default canonical role strings. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Domain documentation uses the single-context layout. See `docs/agents/domain.md`.
