@@ -225,15 +225,23 @@ def test_download_resolution_reports_operational_failure(
 
 def _grading_result(artifact_path: Path) -> forecastbench_toolkit.GradingResult:
     no_forecasts = forecastbench_toolkit.QuestionTypeGrade(
-        scored=0, unresolved=0, imputed=0, brier_score=None
+        scored=0,
+        unresolved=0,
+        imputed=0,
+        brier_score=None,
+        with_question_difficulty=0,
+        brier_index=None,
     )
     return forecastbench_toolkit.GradingResult(
         artifact_path=artifact_path,
         market=no_forecasts,
         dataset=no_forecasts,
+        overall_brier_index=None,
         brier_score_by_source={},
         resolution_set_refresh=forecastbench_toolkit.RefreshStatus.UPDATED,
         latest_resolution_date=None,
+        question_difficulty_refresh=forecastbench_toolkit.RefreshStatus.UPDATED,
+        latest_question_difficulty_date=None,
         warnings=("Imputed Forecasts exceed ForecastBench's 5% limit",),
     )
 

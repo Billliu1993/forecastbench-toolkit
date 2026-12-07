@@ -26,6 +26,15 @@ _RESOLUTION_SET_BASE_URL = (
     "forecastbench-datasets/main/datasets/resolution_sets/"
 )
 _RESOLUTION_SET_STORE = Path(".forecastbench/datasets/resolution_sets")
+_QUESTION_DIFFICULTY_NAME = "question_fixed_effects.tournament_leaderboard.json"
+_QUESTION_DIFFICULTY_URL = (
+    "https://raw.githubusercontent.com/forecastingresearch/"
+    "forecastbench-datasets/main/datasets/question_fixed_effects/"
+    f"{_QUESTION_DIFFICULTY_NAME}"
+)
+_QUESTION_DIFFICULTY_PATH = (
+    Path(".forecastbench/datasets/question_fixed_effects") / _QUESTION_DIFFICULTY_NAME
+)
 _INVALID_LATEST_POINTER = (
     "The GitHub latest pointer does not identify a canonical Question Set"
 )
@@ -55,6 +64,8 @@ class _ArtifactSource(Protocol):
 
     def download_resolution_set(self, canonical_name: str) -> bytes: ...
 
+    def download_question_difficulty(self) -> bytes: ...
+
 
 class _GitHubSource:
     def get_latest_question_set_name(self) -> bytes:
@@ -73,6 +84,12 @@ class _GitHubSource:
         return self._download(
             f"{_RESOLUTION_SET_BASE_URL}{canonical_name}",
             description=f"Resolution Set {canonical_name}",
+        )
+
+    def download_question_difficulty(self) -> bytes:
+        return self._download(
+            _QUESTION_DIFFICULTY_URL,
+            description="the Question Difficulty file",
         )
 
     def _download(self, url: str, *, description: str) -> bytes:

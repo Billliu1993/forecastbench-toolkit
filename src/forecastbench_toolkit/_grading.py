@@ -6,7 +6,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
@@ -21,6 +21,7 @@ from ._files import replace_atomically
 _GRADING_STORE = Path(".forecastbench/grading")
 _IMPUTED_FORECAST = 0.5
 _IMPUTED_LIMIT_PERCENT = 5
+_TOURNAMENT_LEADERBOARD_DELAY = timedelta(days=50)
 
 
 class RefreshStatus(StrEnum):
@@ -53,6 +54,9 @@ _SOURCE_TYPES: Mapping[str, _QuestionType] = MappingProxyType(
 
 # (source, id, resolution date); the resolution date is None for Market Questions.
 _MatchKey = tuple[str, str, str | None]
+# (forecast due date, source, id, horizon in days); the horizon is None for
+# Market Questions.
+_DifficultyKey = tuple[date, str, str, float | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +65,8 @@ class QuestionTypeGrade:
     unresolved: int
     imputed: int
     brier_score: float | None
+    with_question_difficulty: int
+    brier_index: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +74,12 @@ class GradingResult:
     artifact_path: Path
     market: QuestionTypeGrade
     dataset: QuestionTypeGrade
+    overall_brier_index: float | None
     brier_score_by_source: Mapping[str, float]
     resolution_set_refresh: RefreshStatus
     latest_resolution_date: date | None
+    question_difficulty_refresh: RefreshStatus
+    latest_question_difficulty_date: date | None
     warnings: tuple[str, ...]
 
 
@@ -93,6 +102,23 @@ class _Outcome:
 class _ResolutionSet:
     outcomes: tuple[_Outcome, ...]
     warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _QuestionDifficulty:
+    by_forecast: Mapping[_DifficultyKey, float]
+    mean_by_type: Mapping[_QuestionType, float]
+    rounds: frozenset[date]
+
+    def of(self, outcome: _Outcome, forecast_due_date: date) -> float | None:
+        horizon = (
+            None
+            if outcome.question_type is _QuestionType.MARKET
+            else (outcome.resolution_date - forecast_due_date).days
+        )
+        return self.by_forecast.get(
+            (forecast_due_date, outcome.source, outcome.id, horizon)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +150,7 @@ def grade(path: str | Path) -> GradingResult:
     forecast_set_content = _read_forecast_set(forecast_set_path)
     forecast_set = _parse_forecast_set(forecast_set_content)
     forecast_due_date = _forecast_due_date(forecast_set)
+    usable_forecasts = _usable_forecasts(forecast_set["forecasts"])
 
     canonical_name = f"{forecast_due_date.isoformat()}_resolution_set.json"
     refreshed_resolution_set = _refresh(
@@ -133,26 +160,64 @@ def grade(path: str | Path) -> GradingResult:
         parse=lambda content: _parse_resolution_set(content, forecast_due_date),
     )
     resolution_set = refreshed_resolution_set.value
+    refreshed_difficulty = _refresh(
+        workspace / _download._QUESTION_DIFFICULTY_PATH,
+        "the Question Difficulty file",
+        download=lambda: _download._source.download_question_difficulty(),
+        parse=_parse_question_difficulty,
+    )
+    difficulty = refreshed_difficulty.value
 
-    usable_forecasts = _usable_forecasts(forecast_set["forecasts"])
     scored, unresolved, imputed = _score(resolution_set.outcomes, usable_forecasts)
-    market = _question_type_grade(_QuestionType.MARKET, scored, unresolved, imputed)
-    dataset = _question_type_grade(_QuestionType.DATASET, scored, unresolved, imputed)
+    market, market_rescaled = _question_type_grade(
+        _QuestionType.MARKET,
+        scored,
+        unresolved,
+        imputed,
+        difficulty,
+        forecast_due_date,
+    )
+    dataset, dataset_rescaled = _question_type_grade(
+        _QuestionType.DATASET,
+        scored,
+        unresolved,
+        imputed,
+        difficulty,
+        forecast_due_date,
+    )
+    overall_rescaled = (
+        None
+        if market_rescaled is None or dataset_rescaled is None
+        else fmean((market_rescaled, dataset_rescaled))
+    )
     result = GradingResult(
         artifact_path=(
             workspace / _GRADING_STORE / f"{forecast_set_path.stem}.grading.md"
         ),
         market=market,
         dataset=dataset,
+        overall_brier_index=_brier_index(overall_rescaled),
         brier_score_by_source=_brier_score_by_source(scored),
         resolution_set_refresh=refreshed_resolution_set.status,
         latest_resolution_date=max(
             (forecast.outcome.resolution_date for forecast in scored), default=None
         ),
+        question_difficulty_refresh=refreshed_difficulty.status,
+        latest_question_difficulty_date=max(difficulty.rounds, default=None),
         warnings=(
             *refreshed_resolution_set.warnings,
+            *refreshed_difficulty.warnings,
             *resolution_set.warnings,
             *_imputed_share_warnings(market, dataset),
+            *_brier_index_warnings(
+                forecast_due_date,
+                difficulty,
+                (
+                    ("Market Questions", market, market_rescaled),
+                    ("Dataset Questions", dataset, dataset_rescaled),
+                ),
+                overall_rescaled,
+            ),
         ),
     )
     report = _render_report(
@@ -162,6 +227,7 @@ def grade(path: str | Path) -> GradingResult:
         question_set=forecast_set["question_set"],
         forecast_due_date=forecast_due_date,
         resolution_set_path=refreshed_resolution_set.path,
+        question_difficulty_path=refreshed_difficulty.path,
     )
     replace_atomically(
         report, result.artifact_path, action="write the Grading Artifact"
@@ -235,14 +301,9 @@ def _forecast_due_date(forecast_set: dict[str, Any]) -> date:
     question_set = forecast_set.get("question_set")
     suffix = "-llm.json"
     if type(question_set) is str and question_set.endswith(suffix):
-        forecast_due_date = question_set.removesuffix(suffix)
-        try:
-            parsed = date.fromisoformat(forecast_due_date)
-        except ValueError:
-            pass
-        else:
-            if parsed.isoformat() == forecast_due_date:
-                return parsed
+        forecast_due_date = _canonical_date(question_set.removesuffix(suffix))
+        if forecast_due_date is not None:
+            return forecast_due_date
     raise ToolkitError(
         "The Forecast Set's 'question_set' must name a canonical Question Set, "
         "<forecast_due_date>-llm.json"
@@ -259,7 +320,7 @@ def _parse_resolution_set(content: bytes, forecast_due_date: date) -> _Resolutio
             raise ToolkitError(f"Resolution Set row {row_number} must be an object")
         identifier = row.get("id")
         if isinstance(identifier, list):
-            continue  # Combination questions, which ForecastBench no longer scores.
+            continue  # A combination question.
         source = row.get("source")
         if type(identifier) is not str or type(source) is not str:
             raise ToolkitError(
@@ -316,6 +377,70 @@ def _parse_resolution_date(value: Any) -> date | None:
 
 def _is_finite_number(value: Any) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
+    try:
+        records = json.loads(
+            content, parse_constant=_download._reject_non_standard_constant
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise ToolkitError(
+            "The Question Difficulty file is not readable JSON"
+        ) from error
+    if not isinstance(records, list):
+        raise ToolkitError("The Question Difficulty file must be a JSON array")
+
+    by_forecast: dict[_DifficultyKey, float] = {}
+    by_type: dict[_QuestionType, list[float]] = {}
+    rounds: set[date] = set()
+    for number, record in enumerate(records, start=1):
+        if not isinstance(record, dict):
+            raise ToolkitError(f"Question Difficulty record {number} must be an object")
+        forecast_due_date = _canonical_date(record.get("forecast_due_date"))
+        source = record.get("source")
+        identifier = record.get("id")
+        horizon = record.get("horizon")
+        difficulty = record.get("question_fixed_effect")
+        checks = {
+            "forecast_due_date": forecast_due_date is not None,
+            "source": type(source) is str,
+            "id": type(identifier) is str,
+            "horizon": horizon is None or _is_finite_number(horizon),
+            "leaderboard_type": type(record.get("leaderboard_type")) is str,
+            "question_fixed_effect": _is_finite_number(difficulty),
+        }
+        invalid_fields = [field for field, valid in checks.items() if not valid]
+        if forecast_due_date is None or invalid_fields:
+            raise ToolkitError(
+                f"Question Difficulty record {number} has invalid or missing "
+                f"fields: {', '.join(invalid_fields)}"
+            )
+        rounds.add(forecast_due_date)
+        question_type = _SOURCE_TYPES.get(source)
+        if question_type is None:
+            continue
+        by_forecast[(forecast_due_date, source, identifier, horizon)] = float(
+            difficulty
+        )
+        by_type.setdefault(question_type, []).append(float(difficulty))
+    return _QuestionDifficulty(
+        by_forecast=MappingProxyType(by_forecast),
+        mean_by_type=MappingProxyType(
+            {question_type: fmean(values) for question_type, values in by_type.items()}
+        ),
+        rounds=frozenset(rounds),
+    )
+
+
+def _canonical_date(value: Any) -> date | None:
+    if type(value) is not str:
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == value else None
 
 
 def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
@@ -386,18 +511,76 @@ def _question_type_grade(
     scored: list[_ScoredForecast],
     unresolved: Counter[_QuestionType],
     imputed: Counter[_QuestionType],
-) -> QuestionTypeGrade:
-    brier_scores = [
-        forecast.brier_score
+    difficulty: _QuestionDifficulty,
+    forecast_due_date: date,
+) -> tuple[QuestionTypeGrade, float | None]:
+    """Grade one question type, and return its rescaled score for the overall."""
+    forecasts = [
+        forecast
         for forecast in scored
         if forecast.outcome.question_type is question_type
     ]
-    return QuestionTypeGrade(
-        scored=len(brier_scores),
+    adjusted = [
+        forecast.brier_score - question_difficulty
+        for forecast in forecasts
+        if (question_difficulty := difficulty.of(forecast.outcome, forecast_due_date))
+        is not None
+    ]
+    # Adding the file-wide mean Question Difficulty is the leaderboard's shift
+    # that puts always forecasting 0.5 at a rescaled score of 0.25.
+    rescaled = (
+        fmean(adjusted) + difficulty.mean_by_type[question_type] if adjusted else None
+    )
+    grade = QuestionTypeGrade(
+        scored=len(forecasts),
         unresolved=unresolved[question_type],
         imputed=imputed[question_type],
-        brier_score=fmean(brier_scores) if brier_scores else None,
+        brier_score=(
+            fmean(forecast.brier_score for forecast in forecasts) if forecasts else None
+        ),
+        with_question_difficulty=len(adjusted),
+        brier_index=_brier_index(rescaled),
     )
+    return grade, rescaled
+
+
+def _brier_index(rescaled: float | None) -> float | None:
+    if rescaled is None or rescaled < 0:
+        return None
+    return (1 - math.sqrt(rescaled)) * 100
+
+
+def _brier_index_warnings(
+    forecast_due_date: date,
+    difficulty: _QuestionDifficulty,
+    question_types: tuple[tuple[str, QuestionTypeGrade, float | None], ...],
+    overall_rescaled: float | None,
+) -> tuple[str, ...]:
+    if forecast_due_date not in difficulty.rounds:
+        earliest = forecast_due_date + _TOURNAMENT_LEADERBOARD_DELAY
+        warning = (
+            "ForecastBench has not published Question Difficulty for the "
+            f"{forecast_due_date.isoformat()} round, so the Brier Index is "
+            "unavailable. The round joins the tournament leaderboard no earlier "
+            f"than {earliest.isoformat()}, 50 days after its forecast due date"
+        )
+        return (warning,)
+    warnings = [
+        f"The Brier Index for {label} is unavailable because no scored Forecast "
+        "has Question Difficulty"
+        for label, grade, _ in question_types
+        if grade.scored and not grade.with_question_difficulty
+    ]
+    for label, rescaled in (
+        *((label, rescaled) for label, _, rescaled in question_types),
+        ("all questions", overall_rescaled),
+    ):
+        if rescaled is not None and rescaled < 0:
+            warnings.append(
+                f"The Brier Index for {label} is unavailable because its rescaled "
+                f"score, {rescaled:.4f}, is below 0 and has no square root"
+            )
+    return tuple(warnings)
 
 
 def _imputed_share_warnings(
@@ -451,14 +634,21 @@ def _render_report(
     question_set: str,
     forecast_due_date: date,
     resolution_set_path: Path,
+    question_difficulty_path: Path,
 ) -> str:
+    grades = (result.market, result.dataset)
     rows = "".join(
         f"| {question_type} | {grade.scored} | {grade.unresolved} | "
-        f"{grade.imputed} | {_render_brier_score(grade.brier_score)} |\n"
-        for question_type, grade in (
-            (_QuestionType.MARKET, result.market),
-            (_QuestionType.DATASET, result.dataset),
-        )
+        f"{grade.imputed} | {_render_brier_score(grade.brier_score)} | "
+        f"{grade.with_question_difficulty} | {_render_brier_index(grade.brier_index)} |\n"
+        for question_type, grade in zip(_QuestionType, grades, strict=True)
+    )
+    rows += (
+        f"| Overall | {sum(grade.scored for grade in grades)} | "
+        f"{sum(grade.unresolved for grade in grades)} | "
+        f"{sum(grade.imputed for grade in grades)} | n/a | "
+        f"{sum(grade.with_question_difficulty for grade in grades)} | "
+        f"{_render_brier_index(result.overall_brier_index)} |\n"
     )
     source_rows = "".join(
         f"| {source} | {_render_brier_score(brier_score)} |\n"
@@ -478,10 +668,16 @@ def _render_report(
         "- Resolution Set Refresh: "
         f"{_render_refresh(result.resolution_set_refresh)}\n"
         "- Latest Resolution Date: "
-        f"{_render_date(result.latest_resolution_date)}\n\n"
-        "## Brier Scores\n\n"
-        "| Question type | Scored | Unresolved | Imputed | Brier Score |\n"
-        "| --- | ---: | ---: | ---: | ---: |\n"
+        f"{_render_date(result.latest_resolution_date)}\n"
+        f"- Question Difficulty Path: {question_difficulty_path}\n"
+        "- Question Difficulty Refresh: "
+        f"{_render_refresh(result.question_difficulty_refresh)}\n"
+        "- Latest Question Difficulty Round: "
+        f"{_render_date(result.latest_question_difficulty_date)}\n\n"
+        "## Scores\n\n"
+        "| Question type | Scored | Unresolved | Imputed | Brier Score "
+        "| With Question Difficulty | Brier Index |\n"
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n"
         f"{rows}\n"
         "## Brier Score by source\n\n"
         "| Source | Brier Score |\n"
@@ -494,6 +690,10 @@ def _render_report(
 
 def _render_brier_score(value: float | None) -> str:
     return "unavailable" if value is None else f"{value:.4f}"
+
+
+def _render_brier_index(value: float | None) -> str:
+    return "unavailable" if value is None else f"{value:.1f}"
 
 
 def _render_refresh(status: RefreshStatus) -> str:

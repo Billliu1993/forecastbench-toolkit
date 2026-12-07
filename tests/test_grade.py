@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -93,6 +93,43 @@ RESOLUTION_SET_REQUEST = "resolution set 2026-07-19_resolution_set.json"
 RESOLUTION_SET_PATH = Path(
     ".forecastbench/datasets/resolution_sets/2026-07-19_resolution_set.json"
 )
+QUESTION_DIFFICULTY_REQUEST = "question difficulty"
+QUESTION_DIFFICULTY_PATH = Path(
+    ".forecastbench/datasets/question_fixed_effects/"
+    "question_fixed_effects.tournament_leaderboard.json"
+)
+
+
+def _difficulty(
+    forecast_due_date: str,
+    source: str,
+    identifier: str,
+    horizon: float | None,
+    question_fixed_effect: float,
+) -> dict[str, Any]:
+    return {
+        "forecast_due_date": forecast_due_date,
+        "source": source,
+        "id": identifier,
+        "horizon": horizon,
+        "leaderboard_type": "tournament",
+        "question_fixed_effect": question_fixed_effect,
+    }
+
+
+# The graded round's mean Question Difficulty differs from the file-wide mean
+# for each question type. RATE has a record only for a 30-day horizon, so its
+# scored 7-day Forecast has no Question Difficulty.
+QUESTION_DIFFICULTY = [
+    _difficulty("2026-07-12", "kalshi", "kx", None, 0.30),
+    _difficulty("2026-07-12", "acled", "a1", 7.0, 0.15),
+    _difficulty("2026-07-19", "manifold", "m1", None, 0.10),
+    _difficulty("2026-07-19", "polymarket", "m2", None, 0.20),
+    _difficulty("2026-07-19", "yfinance", "DATA", 7.0, 0.10),
+    _difficulty("2026-07-19", "yfinance", "DATA", 30.0, 0.05),
+    _difficulty("2026-07-19", "fred", "RATE", 30.0, 0.20),
+]
+
 IMPUTED_WARNING = (
     "Imputed Forecasts are above ForecastBench's 5% limit: Market Questions 0/3 "
     "(0.00%), Dataset Questions 1/3 (33.33%), all questions 1/6 (16.67%). "
@@ -110,12 +147,25 @@ def _resolution_set(resolutions: list[Any] = RESOLUTIONS) -> bytes:
     ).encode()
 
 
+def _question_difficulty(records: list[Any] = QUESTION_DIFFICULTY) -> bytes:
+    return json.dumps(records).encode()
+
+
 class FakeSource:
     """A download source that records every request Grading makes."""
 
-    def __init__(self, resolution_set: bytes | Exception | None = None) -> None:
+    def __init__(
+        self,
+        resolution_set: bytes | Exception | None = None,
+        question_difficulty: bytes | Exception | None = None,
+    ) -> None:
         self._resolution_set = (
             _resolution_set() if resolution_set is None else resolution_set
+        )
+        self._question_difficulty = (
+            _question_difficulty()
+            if question_difficulty is None
+            else question_difficulty
         )
         self.requests: list[str] = []
 
@@ -133,6 +183,12 @@ class FakeSource:
             raise self._resolution_set
         return self._resolution_set
 
+    def download_question_difficulty(self) -> bytes:
+        self.requests.append(QUESTION_DIFFICULTY_REQUEST)
+        if isinstance(self._question_difficulty, Exception):
+            raise self._question_difficulty
+        return self._question_difficulty
+
 
 def _write_forecast_set(
     tmp_path: Path,
@@ -149,12 +205,19 @@ def _grade(
     *,
     forecasts: list[Any] = FORECASTS,
     resolutions: list[Any] = RESOLUTIONS,
+    question_difficulty: list[Any] = QUESTION_DIFFICULTY,
 ) -> forecastbench_toolkit.GradingResult:
     forecast_set_path = _write_forecast_set(
         tmp_path, FORECAST_SET | {"forecasts": forecasts}
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_download, "_source", FakeSource(_resolution_set(resolutions)))
+    monkeypatch.setattr(
+        _download,
+        "_source",
+        FakeSource(
+            _resolution_set(resolutions), _question_difficulty(question_difficulty)
+        ),
+    )
     return forecastbench_toolkit.grade(forecast_set_path.name)
 
 
@@ -186,6 +249,19 @@ def test_grades_a_hand_worked_forecast_set(
     assert result.dataset.unresolved == 0
     assert result.dataset.imputed == 1
     assert result.dataset.brier_score == pytest.approx(0.15)
+    # Market Questions: file-wide mean Question Difficulty (0.10 + 0.20 + 0.30)
+    # / 3 = 0.20. Adjusted mean (0.04 - 0.10 + 0.09 - 0.20) / 2 = -0.085, so
+    # rescaled = 0.115 and the index is (1 - √0.115) × 100 ≈ 66.0884.
+    assert result.market.with_question_difficulty == 2
+    assert result.market.brier_index == pytest.approx(66.0884, abs=1e-4)
+    # Dataset Questions: file-wide mean (0.15 + 0.10 + 0.05 + 0.20) / 4 = 0.125.
+    # RATE at 7 days has no Question Difficulty, so the adjusted mean is
+    # (0.16 - 0.10 + 0.04 - 0.05) / 2 = 0.025, rescaled = 0.15, and the index
+    # is (1 - √0.15) × 100 ≈ 61.2702.
+    assert result.dataset.with_question_difficulty == 2
+    assert result.dataset.brier_index == pytest.approx(61.2702, abs=1e-4)
+    # Overall: rescaled (0.115 + 0.15) / 2 = 0.1325, index (1 - √0.1325) × 100.
+    assert result.overall_brier_index == pytest.approx(63.5995, abs=1e-4)
     assert dict(result.brier_score_by_source) == pytest.approx(
         {"fred": 0.25, "manifold": 0.04, "polymarket": 0.09, "yfinance": 0.1}
     )
@@ -198,6 +274,11 @@ def test_grades_a_hand_worked_forecast_set(
     assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UPDATED
     # m3's 2026-09-01 is later, but m3 is unresolved.
     assert result.latest_resolution_date == date(2026, 8, 18)
+    assert (
+        result.question_difficulty_refresh
+        is forecastbench_toolkit.RefreshStatus.UPDATED
+    )
+    assert result.latest_question_difficulty_date == date(2026, 7, 19)
     assert result.warnings == (IMPUTED_WARNING,)
     with pytest.raises(FrozenInstanceError):
         setattr(result, "warnings", ())  # noqa: B010 - bypasses the static read-only check
@@ -214,12 +295,17 @@ def test_grades_a_hand_worked_forecast_set(
         "## Data\n\n"
         f"- Resolution Set Path: {tmp_path / RESOLUTION_SET_PATH}\n"
         "- Resolution Set Refresh: UPDATED\n"
-        "- Latest Resolution Date: 2026-08-18\n\n"
-        "## Brier Scores\n\n"
-        "| Question type | Scored | Unresolved | Imputed | Brier Score |\n"
-        "| --- | ---: | ---: | ---: | ---: |\n"
-        "| Market Questions | 2 | 1 | 0 | 0.0650 |\n"
-        "| Dataset Questions | 3 | 0 | 1 | 0.1500 |\n\n"
+        "- Latest Resolution Date: 2026-08-18\n"
+        f"- Question Difficulty Path: {tmp_path / QUESTION_DIFFICULTY_PATH}\n"
+        "- Question Difficulty Refresh: UPDATED\n"
+        "- Latest Question Difficulty Round: 2026-07-19\n\n"
+        "## Scores\n\n"
+        "| Question type | Scored | Unresolved | Imputed | Brier Score "
+        "| With Question Difficulty | Brier Index |\n"
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+        "| Market Questions | 2 | 1 | 0 | 0.0650 | 2 | 66.1 |\n"
+        "| Dataset Questions | 3 | 0 | 1 | 0.1500 | 2 | 61.3 |\n"
+        "| Overall | 5 | 1 | 1 | n/a | 4 | 63.6 |\n\n"
         "## Brier Score by source\n\n"
         "| Source | Brier Score |\n"
         "| --- | ---: |\n"
@@ -232,7 +318,8 @@ def test_grades_a_hand_worked_forecast_set(
     )
     assert forecast_set_path.read_bytes() == original_forecast_set
     assert (tmp_path / RESOLUTION_SET_PATH).read_bytes() == _resolution_set()
-    assert source.requests == [RESOLUTION_SET_REQUEST]
+    assert (tmp_path / QUESTION_DIFFICULTY_PATH).read_bytes() == _question_difficulty()
+    assert source.requests == [RESOLUTION_SET_REQUEST, QUESTION_DIFFICULTY_REQUEST]
 
 
 @pytest.mark.parametrize("resolution_date", [None, "2026-07-19", "2099-01-01", 7])
@@ -515,7 +602,7 @@ def test_duplicate_dataset_question_forecasts_raise(
             forecasts=[_dataset_forecast(), FORECASTS[0], duplicate],
         )
 
-    assert not (tmp_path / ".forecastbench" / "grading").exists()
+    assert not (tmp_path / ".forecastbench").exists()
 
 
 def test_an_unusable_duplicate_dataset_question_forecast_is_dropped_first(
@@ -576,6 +663,13 @@ def _market_forecasts(count: int, *, skip: int = 0) -> list[dict[str, Any]]:
     ]
 
 
+# Enough Question Difficulty that each question type has a Brier Index.
+MARKET_GRID_DIFFICULTY = [
+    _difficulty("2026-07-19", "polymarket", "q1", None, 0.1),
+    _difficulty("2026-07-19", "yfinance", "DATA", 1.0, 0.1),
+]
+
+
 def test_imputed_forecasts_at_the_5_percent_limit_give_no_warning(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -587,6 +681,7 @@ def test_imputed_forecasts_at_the_5_percent_limit_give_no_warning(
         tmp_path,
         forecasts=_market_forecasts(20, skip=1),
         resolutions=_market_resolutions(resolved=19, unresolved=1),
+        question_difficulty=MARKET_GRID_DIFFICULTY,
     )
 
     assert (result.market.scored, result.market.unresolved) == (19, 1)
@@ -617,6 +712,7 @@ def test_imputed_forecasts_above_the_5_percent_limit_give_a_warning(
         tmp_path,
         forecasts=[*forecasts, *dataset_forecasts],
         resolutions=[*resolutions, *dataset_rows],
+        question_difficulty=MARKET_GRID_DIFFICULTY,
     )
 
     warning = (
@@ -652,8 +748,58 @@ def test_grades_a_forecast_set_that_fails_submission_preflight(
     assert result.market.brier_score == pytest.approx(0.065)
 
 
-def _write_resolution_set_copy(tmp_path: Path, content: bytes) -> Path:
-    path = tmp_path / RESOLUTION_SET_PATH
+@dataclass(frozen=True)
+class WorkspaceCopy:
+    """A file that Grading refreshes into the Forecast Workspace."""
+
+    name: str
+    label: str
+    description: str
+    path: Path
+    published_content: bytes
+    older_content: bytes
+    # (market scored, dataset scored, market with Question Difficulty) when
+    # Grading uses older_content.
+    older_grade: tuple[int, int, int]
+    failures: tuple[bytes | Exception, ...]
+
+
+RESOLUTION_SET_COPY = WorkspaceCopy(
+    name="resolution_set",
+    label="Resolution Set",
+    description="the Resolution Set",
+    path=RESOLUTION_SET_PATH,
+    published_content=_resolution_set(),
+    older_content=_resolution_set(RESOLUTIONS[:2]),
+    older_grade=(2, 0, 2),
+    failures=(
+        forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"),
+        _resolution_set().replace(b"2026-07-19", b"2026-07-12"),
+        _resolution_set(["not a row"]),
+    ),
+)
+QUESTION_DIFFICULTY_COPY = WorkspaceCopy(
+    name="question_difficulty",
+    label="Question Difficulty",
+    description="the Question Difficulty file",
+    path=QUESTION_DIFFICULTY_PATH,
+    published_content=_question_difficulty(),
+    older_content=_question_difficulty(QUESTION_DIFFICULTY[:3]),
+    older_grade=(2, 3, 1),
+    failures=(
+        forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"),
+        b"{}",
+        b"[1]",
+    ),
+)
+WORKSPACE_COPIES = [
+    pytest.param(RESOLUTION_SET_COPY, id="resolution-set"),
+    pytest.param(QUESTION_DIFFICULTY_COPY, id="question-difficulty"),
+]
+
+
+def _write_copy(tmp_path: Path, copy: WorkspaceCopy, content: bytes) -> Path:
+    path = tmp_path / copy.path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
     return path
@@ -670,100 +816,292 @@ def _grade_with_source(
     return forecastbench_toolkit.grade(forecast_set_path)
 
 
-def test_an_identical_resolution_set_is_unchanged_and_not_rewritten(
+def _refresh_status(
+    result: forecastbench_toolkit.GradingResult, copy: WorkspaceCopy
+) -> forecastbench_toolkit.RefreshStatus:
+    return getattr(result, f"{copy.name}_refresh")
+
+
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
+def test_an_identical_copy_is_unchanged_and_not_rewritten(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    copy: WorkspaceCopy,
 ) -> None:
-    copy = _write_resolution_set_copy(tmp_path, _resolution_set())
-    original_inode = copy.stat().st_ino
+    path = _write_copy(tmp_path, copy, copy.published_content)
+    original_inode = path.stat().st_ino
 
     result = _grade_with_source(monkeypatch, tmp_path, FakeSource())
 
     assert (
-        result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UNCHANGED
+        _refresh_status(result, copy) is forecastbench_toolkit.RefreshStatus.UNCHANGED
     )
-    assert copy.stat().st_ino == original_inode
-    assert "- Resolution Set Refresh: UNCHANGED\n" in result.artifact_path.read_text(
-        encoding="utf-8"
+    assert path.stat().st_ino == original_inode
+    assert f"- {copy.label} Refresh: UNCHANGED\n" in (
+        result.artifact_path.read_text(encoding="utf-8")
     )
 
 
-def test_a_changed_resolution_set_is_updated_and_graded(
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
+def test_a_changed_copy_is_updated_and_graded(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    copy: WorkspaceCopy,
 ) -> None:
-    copy = _write_resolution_set_copy(tmp_path, _resolution_set(RESOLUTIONS[:1]))
+    path = _write_copy(tmp_path, copy, copy.older_content)
 
     result = _grade_with_source(monkeypatch, tmp_path, FakeSource())
 
-    assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UPDATED
-    assert copy.read_bytes() == _resolution_set()
-    assert (result.market.scored, result.dataset.scored) == (2, 3)
+    assert _refresh_status(result, copy) is forecastbench_toolkit.RefreshStatus.UPDATED
+    assert path.read_bytes() == copy.published_content
+    assert (
+        result.market.scored,
+        result.dataset.scored,
+        result.market.with_question_difficulty,
+    ) == (2, 3, 2)
 
 
 @pytest.mark.parametrize(
-    "failing_source",
+    ("copy", "failure"),
     [
-        FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503")),
-        FakeSource(_resolution_set().replace(b"2026-07-19", b"2026-07-12")),
-        FakeSource(_resolution_set(["not a row"])),
+        pytest.param(copy, failure, id=f"{copy.name}-{number}")
+        for copy in (RESOLUTION_SET_COPY, QUESTION_DIFFICULTY_COPY)
+        for number, failure in enumerate(copy.failures)
     ],
-    ids=["download-fails", "wrong-round", "malformed-row"],
 )
-def test_a_failed_refresh_keeps_the_existing_resolution_set(
+def test_a_failed_refresh_keeps_the_existing_copy(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    failing_source: FakeSource,
+    copy: WorkspaceCopy,
+    failure: bytes | Exception,
 ) -> None:
-    existing = _resolution_set(RESOLUTIONS[:2])
-    copy = _write_resolution_set_copy(tmp_path, existing)
+    path = _write_copy(tmp_path, copy, copy.older_content)
 
-    result = _grade_with_source(monkeypatch, tmp_path, failing_source)
+    result = _grade_with_source(
+        monkeypatch, tmp_path, FakeSource(**{copy.name: failure})
+    )
 
     assert (
-        result.resolution_set_refresh
+        _refresh_status(result, copy)
         is forecastbench_toolkit.RefreshStatus.KEPT_EXISTING
     )
-    assert copy.read_bytes() == existing
-    assert (result.market.scored, result.dataset.scored) == (2, 0)
-    assert result.latest_resolution_date == date(2026, 8, 1)
-    assert result.warnings[0].startswith("Could not refresh the Resolution Set: ")
+    assert path.read_bytes() == copy.older_content
+    assert (
+        result.market.scored,
+        result.dataset.scored,
+        result.market.with_question_difficulty,
+    ) == copy.older_grade
+    assert result.warnings[0].startswith(f"Could not refresh {copy.description}: ")
     assert result.warnings[0].endswith(
         "Grading used the copy already in the Forecast Workspace, which may be out "
         "of date"
     )
     artifact = result.artifact_path.read_text(encoding="utf-8")
     assert (
-        "- Resolution Set Refresh: KEPT_EXISTING. The refresh failed, so this copy "
-        "may be out of date\n"
+        f"- {copy.label} Refresh: KEPT_EXISTING. The refresh failed, so this "
+        "copy may be out of date\n"
     ) in artifact
     assert f"- {result.warnings[0]}\n" in artifact
 
 
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
 def test_a_failed_refresh_with_no_copy_raises(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    copy: WorkspaceCopy,
 ) -> None:
-    source = FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"))
+    source = FakeSource(
+        **{copy.name: forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503")}
+    )
 
     with pytest.raises(
         forecastbench_toolkit.ToolkitError,
         match=(
-            "Could not refresh the Resolution Set, and the Forecast Workspace has no "
-            "copy of it: GitHub returned HTTP 503"
+            "and the Forecast Workspace has no copy of it: GitHub returned HTTP 503"
         ),
     ):
         _grade_with_source(monkeypatch, tmp_path, source)
 
-    assert not (tmp_path / ".forecastbench").exists()
+    assert not (tmp_path / ".forecastbench" / "grading").exists()
 
 
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
 def test_a_failed_refresh_with_an_unusable_copy_raises(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    copy: WorkspaceCopy,
 ) -> None:
-    _write_resolution_set_copy(tmp_path, b"{")
-    source = FakeSource(forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"))
+    _write_copy(tmp_path, copy, b"{")
+    source = FakeSource(
+        **{copy.name: forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503")}
+    )
 
     with pytest.raises(forecastbench_toolkit.ToolkitError, match="is not usable"):
         _grade_with_source(monkeypatch, tmp_path, source)
+
+
+def test_a_forecast_set_of_all_0_5_gets_a_brier_index_of_exactly_50(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Every Brier Score is (0.5 - outcome)² = 0.25. For each question type, the
+    # graded round's mean Question Difficulty equals the mean over every round,
+    # 0.25, so rescaled = 0.25 - 0.25 + 0.25 = 0.25 and the index is
+    # (1 - √0.25) × 100 = 50. The values are exact in binary floating point.
+    question_difficulty = [
+        _difficulty("2026-07-05", "kalshi", "kx", None, 0.25),
+        _difficulty("2026-07-12", "acled", "a1", 7.0, 0.0625),
+        _difficulty("2026-07-12", "acled", "a1", 30.0, 0.4375),
+        _difficulty("2026-07-19", "manifold", "m1", None, 0.125),
+        _difficulty("2026-07-19", "polymarket", "m2", None, 0.375),
+        _difficulty("2026-07-19", "yfinance", "DATA", 7.0, 0.125),
+        _difficulty("2026-07-19", "yfinance", "DATA", 30.0, 0.375),
+        _difficulty("2026-07-19", "fred", "RATE", 7.0, 0.25),
+    ]
+    forecasts = [forecast | {"forecast": 0.5} for forecast in FORECASTS]
+
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=forecasts,
+        question_difficulty=question_difficulty,
+    )
+
+    assert result.market.with_question_difficulty == 2
+    assert result.dataset.with_question_difficulty == 3
+    assert result.market.brier_index == 50.0
+    assert result.dataset.brier_index == 50.0
+    assert result.overall_brier_index == 50.0
+
+
+def test_a_round_without_question_difficulty_reports_raw_brier_scores_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # The same questions have Question Difficulty, but for another round.
+    earlier_round = [
+        record | {"forecast_due_date": "2026-07-12"} for record in QUESTION_DIFFICULTY
+    ]
+
+    result = _grade(monkeypatch, tmp_path, question_difficulty=earlier_round)
+
+    assert result.market.brier_score == pytest.approx(0.065)
+    assert result.dataset.brier_score == pytest.approx(0.15)
+    assert result.market.with_question_difficulty == 0
+    assert result.dataset.with_question_difficulty == 0
+    assert result.market.brier_index is None
+    assert result.dataset.brier_index is None
+    assert result.overall_brier_index is None
+    assert result.latest_question_difficulty_date == date(2026, 7, 12)
+    warning = (
+        "ForecastBench has not published Question Difficulty for the 2026-07-19 "
+        "round, so the Brier Index is unavailable. The round joins the tournament "
+        "leaderboard no earlier than 2026-09-07, 50 days after its forecast due date"
+    )
+    assert result.warnings == (IMPUTED_WARNING, warning)
+    artifact = result.artifact_path.read_text(encoding="utf-8")
+    assert "| Market Questions | 2 | 1 | 0 | 0.0650 | 0 | unavailable |\n" in artifact
+    assert "| Overall | 5 | 1 | 1 | n/a | 0 | unavailable |\n" in artifact
+    assert "- Latest Question Difficulty Round: 2026-07-12\n" in artifact
+    assert f"- {warning}\n" in artifact
+
+
+def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Market Questions: both Brier Scores are 0, so the adjusted mean is
+    # -0.9. The file-wide mean is (0.9 + 0.9 + 0.0) / 3 = 0.6, so rescaled is
+    # -0.3. No Dataset Question has Question Difficulty for this round.
+    question_difficulty = [
+        _difficulty("2026-07-12", "kalshi", "kx", None, 0.0),
+        _difficulty("2026-07-12", "acled", "a1", 7.0, 0.1),
+        _difficulty("2026-07-19", "manifold", "m1", None, 0.9),
+        _difficulty("2026-07-19", "polymarket", "m2", None, 0.9),
+    ]
+    forecasts = [
+        {"id": "m1", "source": "manifold", "forecast": 1.0, "resolution_date": None},
+        {"id": "m2", "source": "polymarket", "forecast": 0.0, "resolution_date": None},
+        *FORECASTS[2:],
+    ]
+
+    result = _grade(
+        monkeypatch,
+        tmp_path,
+        forecasts=forecasts,
+        question_difficulty=question_difficulty,
+    )
+
+    assert result.market.with_question_difficulty == 2
+    assert result.market.brier_index is None
+    assert result.dataset.brier_index is None
+    assert result.overall_brier_index is None
+    assert result.warnings[1:] == (
+        (
+            "The Brier Index for Dataset Questions is unavailable because no "
+            "scored Forecast has Question Difficulty"
+        ),
+        (
+            "The Brier Index for Market Questions is unavailable because its "
+            "rescaled score, -0.3000, is below 0 and has no square root"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"{", "not readable JSON"),
+        (b"[NaN]", "not readable JSON"),
+        (b"{}", "must be a JSON array"),
+        (b"[1]", "record 1 must be an object"),
+        *(
+            (
+                _question_difficulty([QUESTION_DIFFICULTY[0], record]),
+                f"record 2 has invalid or missing fields: {field}",
+            )
+            for record, field in (
+                (
+                    {
+                        k: v
+                        for k, v in QUESTION_DIFFICULTY[0].items()
+                        if k != "leaderboard_type"
+                    },
+                    "leaderboard_type",
+                ),
+                (
+                    QUESTION_DIFFICULTY[0] | {"forecast_due_date": "2026-7-12"},
+                    "forecast_due_date",
+                ),
+                (QUESTION_DIFFICULTY[0] | {"source": None}, "source"),
+                (QUESTION_DIFFICULTY[0] | {"id": ["a", "b"]}, "id"),
+                (QUESTION_DIFFICULTY[0] | {"horizon": "7"}, "horizon"),
+                (QUESTION_DIFFICULTY[0] | {"horizon": True}, "horizon"),
+                (
+                    QUESTION_DIFFICULTY[0] | {"question_fixed_effect": "0.3"},
+                    "question_fixed_effect",
+                ),
+                (
+                    {
+                        k: v
+                        for k, v in QUESTION_DIFFICULTY[0].items()
+                        if k != "question_fixed_effect"
+                    },
+                    "question_fixed_effect",
+                ),
+            )
+        ),
+    ],
+)
+def test_rejects_a_question_difficulty_file_of_the_wrong_shape(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    content: bytes,
+    message: str,
+) -> None:
+    with pytest.raises(forecastbench_toolkit.ToolkitError, match=message):
+        _grade_with_source(
+            monkeypatch, tmp_path, FakeSource(question_difficulty=content)
+        )
+
+    assert not (tmp_path / QUESTION_DIFFICULTY_PATH).exists()

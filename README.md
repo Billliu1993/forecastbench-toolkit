@@ -80,6 +80,8 @@ Runtime artifacts stay under that workspace:
 ```text
 .forecastbench/
 ├── datasets/
+│   ├── question_fixed_effects/
+│   │   └── question_fixed_effects.tournament_leaderboard.json
 │   ├── question_sets/
 │   │   └── <forecast_due_date>-llm.json
 │   └── resolution_sets/
@@ -202,7 +204,7 @@ The artifact omits raw Forecast reasoning and other raw payload values so it can
 
 ## 6. Grade a submitted Forecast Set
 
-Grading scores a submitted Forecast Set by the rules of ForecastBench's leaderboard. Run it after ForecastBench publishes the round's Resolution Set, and again as more questions resolve.
+Grading scores a submitted Forecast Set by the rules of ForecastBench's leaderboard. It reports raw Brier Scores and, once ForecastBench publishes the round's Question Difficulty, the Brier Index. Run it after ForecastBench publishes the round's Resolution Set, and again as more questions resolve.
 
 CLI:
 
@@ -223,23 +225,14 @@ from forecastbench_toolkit import grade
 
 result = grade("2024-03-15.example_org.1.json")
 print(result.market.brier_score, result.dataset.brier_score)
+print(result.overall_brier_index)
 ```
 
 Grading reads the round from the Forecast Set's `question_set` field, which must name a canonical Question Set such as `2024-03-15-llm.json`. It does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
 
-Grading sends nothing anywhere. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
+Grading only downloads. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
 
-### Refresh and offline use
-
-Each run refreshes the round's Resolution Set from `forecastingresearch/forecastbench-datasets` on GitHub, so the grade covers every question resolved so far. Grading checks the download and records one of three refresh states:
-
-| Refresh state | Meaning |
-| --- | --- |
-| `UPDATED` | The download differs from the copy under `.forecastbench/datasets/resolution_sets/`, or there was no copy. Grading replaced the copy. |
-| `UNCHANGED` | The download matches the copy, so Grading left the copy as it was. |
-| `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and adds a warning that gives the reason. |
-
-To grade offline, run `fbtk download resolution --date YYYY-MM-DD` or `fbtk grade` once while you are online. If the refresh fails and the Forecast Workspace has no copy, Grading stops with an error.
+### How Grading scores Forecasts
 
 Grading scores every resolved row in the Resolution Set:
 
@@ -255,17 +248,53 @@ ForecastBench rejects a Forecast Set that has two Dataset Question Forecasts for
 
 ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its Forecasts are Imputed Forecasts. Grading counts the share among resolved Dataset Question rows and all Market Question rows, for each question type and overall, and adds a warning when any share is above 5%.
 
+### Brier Index
+
+The Brier Index is the number on ForecastBench's tournament leaderboard. It adjusts each Brier Score for Question Difficulty, ForecastBench's estimate of the Brier Score that a typical forecaster earns on that outcome, so that rounds of unequal difficulty compare fairly. ForecastBench publishes Question Difficulty in `question_fixed_effects.tournament_leaderboard.json`. [ADR 0004](docs/adr/0004-grade-with-published-question-difficulty.md) records why Grading uses that file.
+
+For each question type, Grading uses the scored rows that have Question Difficulty:
+
+1. The adjusted score is the mean of each Brier Score minus its Question Difficulty.
+2. The rescaled score is the adjusted score plus the mean Question Difficulty of every record of that question type in the file, across all rounds.
+3. The Brier Index is `(1 - √rescaled score) × 100`. 100 is perfect, and 50 matches always forecasting 0.5 on questions of average difficulty.
+
+The overall Brier Index applies step 3 to the mean of the Market Question and Dataset Question rescaled scores, so the two question types have equal weight.
+
+A resolved row without Question Difficulty counts toward the Brier Score but not the Brier Index. The Grading Artifact shows both counts.
+
+The Brier Index is `unavailable`, and a warning says why, in these cases:
+
+- ForecastBench has not published Question Difficulty for the round. A round joins the tournament leaderboard no earlier than 50 days after its forecast due date, and only after enough of its questions resolve. The warning gives that earliest date. Grade again after it.
+- No scored row of that question type has Question Difficulty.
+- The rescaled score is below 0, so it has no square root.
+
+The overall Brier Index also needs a rescaled score for both question types.
+
+ForecastBench estimates Question Difficulty again every night. The Brier Index of a Forecast Set can change between gradings even when no question resolved.
+
+### Refresh and offline use
+
+Each run refreshes two files from `forecastingresearch/forecastbench-datasets` on GitHub: the round's Resolution Set, under `.forecastbench/datasets/resolution_sets/`, and the Question Difficulty file, under `.forecastbench/datasets/question_fixed_effects/`. Grading checks each download and records one of three refresh states for each file:
+
+| Refresh state | Meaning |
+| --- | --- |
+| `UPDATED` | The download differs from the copy in the Forecast Workspace, or there was no copy. Grading replaced the copy. |
+| `UNCHANGED` | The download matches the copy, so Grading left the copy as it was. |
+| `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and adds a warning that gives the reason. |
+
+To grade offline, grade once while you are online so that the Forecast Workspace has both files. If a refresh fails and the Forecast Workspace has no copy of that file, Grading stops with an error.
+
 ## 7. Read the Grading Artifact
 
 Open the returned `.grading.md` file. It has these sections:
 
 - **Forecast Set** gives the Forecast Set path, its SHA-256 hash, its Question Set, and the round's forecast due date.
-- **Data** gives the Resolution Set path, its refresh state, and the latest resolution date among its resolved rows. That date shows how far the round had resolved.
-- **Brier Scores** has one row for Market Questions and one for Dataset Questions. **Scored** counts the resolved Forecasts. **Unresolved** counts the Market Questions that are still open. **Imputed** counts the rows that got an Imputed Forecast. **Brier Score** is the mean Brier Score of the scored rows, or `unavailable` when none resolved.
+- **Data** gives the path and refresh state of the Resolution Set and the Question Difficulty file. **Latest Resolution Date** is the latest resolution date among the resolved rows, which shows how far the round had resolved. **Latest Question Difficulty Round** is the latest forecast due date in the Question Difficulty file, which shows which leaderboard update Grading used.
+- **Scores** has one row for Market Questions and one for Dataset Questions. **Scored** counts the resolved Forecasts. **Unresolved** counts the Market Questions that are still open. **Imputed** counts the rows that got an Imputed Forecast. **Brier Score** is the mean Brier Score of the scored rows. **With Question Difficulty** counts the scored rows that have Question Difficulty. **Brier Index** is the Brier Index of those rows. The **Overall** row adds up the counts and gives the overall Brier Index. Its Brier Score is `n/a`, because the leaderboard reports no overall Brier Score.
 - **Brier Score by source** gives the mean Brier Score for each source, such as `acled` or `polymarket`.
 - **Warnings** lists anything that affects how you read the numbers.
 
-Grading again replaces the Grading Artifact for that Forecast Set. Warnings never change the exit code. `grade` returns the same numbers in a `GradingResult`.
+A value is `unavailable` when Grading cannot compute it, such as a Brier Score for a question type with no resolved rows. Grading again replaces the Grading Artifact for that Forecast Set. Warnings never change the exit code. `grade` returns the same numbers in a `GradingResult`.
 
 ## Outcomes and exit codes
 
@@ -294,7 +323,7 @@ Grading again replaces the Grading Artifact for that Forecast Set. Warnings neve
 
 Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, Question Set force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. Resolution Set downloads take one explicitly dated artifact: there is no latest selection, round discovery, batch or date-range retrieval, row-level validation, or Submission Preflight integration. Grading takes one Forecast Set at a time and does not combine rounds, report confidence intervals, or rank teams. The toolkit does not generate Forecasts, upload submissions, manage credentials, or modify `.gitignore`.
 
-The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, `grade`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, and `QuestionTypeGrade`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
+The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, `grade`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, `QuestionTypeGrade`, and `RefreshStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
 
 ## Development
 
