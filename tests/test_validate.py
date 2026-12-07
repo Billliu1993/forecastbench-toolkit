@@ -178,15 +178,9 @@ def test_does_not_use_question_set_outside_current_forecast_workspace(
 
 UNREADABLE_JSON = [
     pytest.param(b'{"organization": "ACME, Inc.",', id="truncated"),
+    pytest.param(b'{"organization": ' + b"1" * 5000 + b"}", id="5000-digit-integer"),
     pytest.param(
-        b'{"organization": ' + b"1" * 5000 + b"}",
-        id="5000-digit-integer",
-        marks=pytest.mark.xfail(strict=True, raises=ValueError),
-    ),
-    pytest.param(
-        b'{"forecasts": ' + b"[" * 100000 + b"]" * 100000 + b"}",
-        id="deeply-nested",
-        marks=pytest.mark.xfail(strict=True, raises=RecursionError),
+        b'{"forecasts": ' + b"[" * 100000 + b"]" * 100000 + b"}", id="deeply-nested"
     ),
 ]
 
