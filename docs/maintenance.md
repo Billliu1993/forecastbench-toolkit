@@ -16,27 +16,27 @@ The CLI fetches the commit recorded for each skill, so you get the same files as
 
 ## Update the skills
 
+[scripts/update-skills.sh](../scripts/update-skills.sh) wraps `npx skills update`. It also needs `gh`, logged in.
+
 1. Create a branch from `main`.
 2. See what changed upstream. This command changes nothing:
 
    ```bash
-   npx skills check
+   scripts/update-skills.sh --check
    ```
 
 3. Update every skill to upstream `main`, and remove the skills that upstream deleted:
 
    ```bash
-   npx skills update -p -y --prune
+   scripts/update-skills.sh
    ```
 
-4. Review the upstream changes before you commit. Skills run with full agent permissions. Git shows only the `commit` values that changed in `skills-lock.json`, so compare them on GitHub at `https://github.com/mattpocock/skills/compare/<old-commit>...<new-commit>`.
+4. Review the upstream changes before you commit. Skills run with full agent permissions. Git shows only the `commit` values that changed in `skills-lock.json`, so open the GitHub compare links that the script prints.
 5. Commit `skills-lock.json` and open a PR.
 
-Upstream renames a skill by deleting it and adding the new name. After `--prune` removes a skill, list the skills upstream has and add the new name if you want it:
+Upstream renames a skill by deleting it and adding the new name. For each deleted skill, the script prints the last upstream commit on its folder, which usually names the replacement. The script also lists the upstream skills that are not installed, so you can add the new name. `--check` always shows that list, and an update shows it when it removed a skill.
 
-```bash
-npx skills add mattpocock/skills --list
-```
+The script removes a deleted skill only when its files still match the lock. It lists any deleted skill that it kept, which you then remove by hand.
 
 ## Add or remove a skill
 
