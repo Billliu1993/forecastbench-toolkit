@@ -63,6 +63,9 @@ RESOLUTIONS: list[dict[str, Any]] = [
     },
 ]
 
+# Too large to convert to a float.
+HUGE_INTEGER = 10**400
+
 FORECASTS: list[dict[str, Any]] = [
     {"id": "m1", "source": "manifold", "forecast": 0.8, "resolution_date": None},
     {"id": "m2", "source": "polymarket", "forecast": 0.3, "resolution_date": None},
@@ -386,6 +389,13 @@ def test_resolution_rows_from_an_unknown_source_are_left_out_with_a_warning(
         (None, "Could not read the Forecast Set"),
         (b"{", "not readable JSON"),
         (b"[]", "must be a JSON object"),
+        pytest.param(
+            b'{"question_set": "2026-07-19-llm.json", "forecasts": ['
+            + b"1" * 5000
+            + b"]}",
+            "not readable JSON",
+            id="integer-over-4300-digits",
+        ),
         (json.dumps({**FORECAST_SET, "forecasts": {}}).encode(), "'forecasts' array"),
         (
             json.dumps(
@@ -490,6 +500,7 @@ def test_compares_source_in_lowercase(
         _dataset_forecast(True),
         _dataset_forecast(float("nan")),
         _dataset_forecast(float("inf")),
+        _dataset_forecast(HUGE_INTEGER),
         _dataset_forecast(-0.1),
         _dataset_forecast(1.1),
         _dataset_forecast(resolution_date="2026-07-27"),
@@ -852,6 +863,7 @@ RESOLUTION_SET_COPY = WorkspaceCopy(
         forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"),
         _resolution_set().replace(b"2026-07-19", b"2026-07-12"),
         _resolution_set(["not a row"]),
+        _resolution_set([RESOLUTIONS[0] | {"resolved_to": HUGE_INTEGER}]),
     ),
 )
 QUESTION_DIFFICULTY_COPY = WorkspaceCopy(
@@ -866,6 +878,9 @@ QUESTION_DIFFICULTY_COPY = WorkspaceCopy(
         forecastbench_toolkit.ToolkitError("GitHub returned HTTP 503"),
         b"{}",
         b"[1]",
+        _question_difficulty(
+            [QUESTION_DIFFICULTY[0] | {"question_fixed_effect": HUGE_INTEGER}]
+        ),
     ),
 )
 WORKSPACE_COPIES = [
@@ -1153,6 +1168,11 @@ def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
                 (QUESTION_DIFFICULTY[0] | {"id": ["a", "b"]}, "id"),
                 (QUESTION_DIFFICULTY[0] | {"horizon": "7"}, "horizon"),
                 (QUESTION_DIFFICULTY[0] | {"horizon": True}, "horizon"),
+                (QUESTION_DIFFICULTY[0] | {"horizon": HUGE_INTEGER}, "horizon"),
+                (
+                    QUESTION_DIFFICULTY[0] | {"question_fixed_effect": HUGE_INTEGER},
+                    "question_fixed_effect",
+                ),
                 (
                     QUESTION_DIFFICULTY[0] | {"question_fixed_effect": "0.3"},
                     "question_fixed_effect",

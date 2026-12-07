@@ -295,7 +295,9 @@ def _read_forecast_set(path: Path) -> bytes:
 def _parse_forecast_set(content: bytes) -> dict[str, Any]:
     try:
         document = json.loads(content)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+    # ValueError covers JSONDecodeError, UnicodeDecodeError, and an integer of
+    # more than 4300 digits.
+    except (ValueError, RecursionError) as error:
         raise ToolkitError("The Forecast Set is not readable JSON") from error
     if not isinstance(document, dict):
         raise ToolkitError("The Forecast Set must be a JSON object")
@@ -388,7 +390,13 @@ def _parse_resolution_date(value: Any) -> date | None:
 
 
 def _is_finite_number(value: Any) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    """Return whether value is a JSON number that converts to a finite float."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
