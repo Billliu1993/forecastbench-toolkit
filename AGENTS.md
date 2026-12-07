@@ -5,10 +5,7 @@
 
 ## Working Style
 
-- Prefer simple, local changes over broad refactors.
-- Do not add dependencies unless they are clearly needed.
 - Format commit messages according to [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) using `<type>[optional scope]: <description>`.
-- Update this file as real conventions, commands, or test workflows emerge.
 
 ## Common Commands
 
