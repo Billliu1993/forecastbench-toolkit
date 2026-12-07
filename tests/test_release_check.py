@@ -22,7 +22,7 @@ def test_release_check_rejects_a_version_that_differs_from_the_package(
     result, build_marker = _run_release_check(tmp_path, release_version="9.9.9")
 
     assert result.returncode != 0
-    assert "RELEASE_VERSION 9.9.9 does not match package version 0.1.0" in result.stderr
+    assert "RELEASE_VERSION 9.9.9 does not match package version 0.1.1" in result.stderr
     assert "uv version 9.9.9" in result.stderr
     assert not build_marker.exists()
 
@@ -46,7 +46,7 @@ def test_release_check_preserves_a_package_version_read_failure(
 
     result, build_marker = _run_release_check(
         tmp_path,
-        release_version="0.1.0",
+        release_version="0.1.1",
     )
 
     assert result.returncode != 0
@@ -63,7 +63,7 @@ def test_release_check_runs_the_build_for_the_matching_package_version() -> None
     environment["PYTEST_ADDOPTS"] = f"--ignore={Path(__file__).resolve()}"
 
     result = subprocess.run(
-        [make, "release-check", "RELEASE_VERSION=0.1.0"],
+        [make, "release-check", "RELEASE_VERSION=0.1.1"],
         cwd=project_root,
         env=environment,
         text=True,

@@ -116,7 +116,7 @@ def test_validates_complete_forecast_set_against_exact_cached_question_set(
     assert artifact_path.read_text(encoding="utf-8") == (
         "# ForecastBench Submission Preflight\n\n"
         "Status: PASS\n"
-        "Toolkit Version: 0.1.0\n\n"
+        "Toolkit Version: 0.1.1\n\n"
         "## Inputs\n\n"
         f"- Forecast Set Path: {forecast_set_path}\n"
         f"- Forecast Set SHA-256: `{hashlib.sha256(original_forecast).hexdigest()}`\n"
