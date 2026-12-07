@@ -1,81 +1,81 @@
 # ForecastBench Toolkit
 
-ForecastBench Toolkit downloads round-specific Question Sets and Resolution Sets, runs Submission Preflight on a Forecast Set before submission, and grades a submitted Forecast Set as its questions resolve. It requires Python 3.12 or newer and has no runtime dependency outside the Python standard library.
+ForecastBench Toolkit is a Python package and the `fbtk` command for ForecastBench participants. It downloads a round's Question Set and Resolution Set, runs Submission Preflight on a Forecast Set before you submit it, and grades a submitted Forecast Set as its questions resolve. It needs Python 3.12 or newer and has no runtime dependency outside the Python standard library.
 
 ## Install
 
-Supported remote installations come from the public GitHub repository and name an exact release tag. The first supported release is `v0.1.0`; do not substitute a branch or a floating tag when you need a reproducible installation.
+Install from the public GitHub repository and name an exact release tag, such as `v0.1.0`. A branch or a floating tag does not give a reproducible installation.
 
-### Project dependency: Python API and CLI
+### As a project dependency
 
-Add the toolkit to a forecasting repository when that project imports the Python API or should lock the CLI alongside its other dependencies:
+Add the toolkit to a forecasting repository when the project imports the Python API, or when you want the CLI locked with the project's other dependencies:
 
 ```console
 uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.0'
 ```
 
-uv records the Git source in `pyproject.toml` and resolves the exact tagged commit in `uv.lock`; commit both files with the project. Imports and the CLI then run inside that project environment:
+uv records the Git source in `pyproject.toml` and the exact tagged commit in `uv.lock`. Commit both files. Then run imports and the CLI inside the project environment:
 
 ```console
 uv run python -c 'import forecastbench_toolkit'
 uv run fbtk --help
 ```
 
-To upgrade, deliberately select the next published exact tag and run `uv add` again. For example, after `v0.2.0` exists:
+To upgrade, run `uv add` again with the next published tag. For example, after `v0.2.0` exists:
 
 ```console
 uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
 ```
 
-### Standalone CLI tool: isolated command
+### As a standalone CLI tool
 
-Install `fbtk` in an isolated uv-managed environment when you want to invoke it directly from any Forecast Workspace without prefixing every command with `uv run`:
+Install `fbtk` in its own uv-managed environment when you want to run it from any Forecast Workspace without `uv run`:
 
 ```console
 uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.0'
 ```
 
-If the uv tool executable directory is not already on `PATH`, update the shell configuration once and start a new shell:
+If the uv tool directory is not on your `PATH`, update your shell configuration once, and then start a new shell:
 
 ```console
 uv tool update-shell
 ```
 
-The command is then available directly:
+Then run the command directly:
 
 ```console
 fbtk --help
 ```
 
-This tool installation exposes the CLI but does not make `forecastbench_toolkit` importable inside an unrelated Python project; use the project-dependency installation when Python imports are needed.
+This installation gives you the CLI only. It does not make `forecastbench_toolkit` importable in another Python project. For Python imports, install the toolkit as a project dependency.
 
-To upgrade the isolated tool, reinstall it from the next published exact tag. For example, after `v0.2.0` exists:
+To upgrade, reinstall from the next published tag. For example, after `v0.2.0` exists:
 
 ```console
 uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
 ```
 
-Each supported version remains available through its own immutable `vX.Y.Z` tag. GitHub may label a Release as “Latest,” but that label is not a Git ref and is not an installation source.
+Each supported version stays available through its own `vX.Y.Z` tag. GitHub can label a release "Latest", but that label is not a Git ref, so you cannot install from it.
 
-### Exact local build from a source checkout
+### From a local build
 
-To install an exact build from a source checkout, first run `make build` in the toolkit checkout. Then install the generated wheel using the mode you need:
+To install an exact build from a source checkout, run `make build` in the toolkit checkout. Then install the wheel from `dist/`:
 
 ```console
-# From the forecasting repository, for Python and CLI use:
+# From the forecasting repository, for the Python API and the CLI:
 uv add /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.0-py3-none-any.whl
 
-# From any directory, for direct CLI use:
+# From any directory, for the CLI only:
 uv tool install --force /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.0-py3-none-any.whl
 ```
 
-CLI examples below use `uv run fbtk ...` for the project-dependency mode. After a standalone tool installation, omit `uv run` and start each command with `fbtk`.
+The CLI examples below use `uv run fbtk`, for a project dependency. After a standalone installation, leave out `uv run`.
 
 ## Forecast Workspace
 
-The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should own the managed Question Sets, Resolution Sets, Validation Artifacts, and Grading Artifacts; behavior never depends on the toolkit source checkout or installation directory.
+The current working directory is the Forecast Workspace. Run each command from the forecasting repository that should hold the toolkit's files. The toolkit's own checkout or installation directory never changes the result.
 
-Runtime artifacts stay under that workspace:
+The toolkit keeps its files under `.forecastbench/` in the Forecast Workspace:
 
 ```text
 .forecastbench/
@@ -92,13 +92,11 @@ Runtime artifacts stay under that workspace:
     └── <forecast-set-stem>.validation.md
 ```
 
-The toolkit does not modify `.gitignore`; decide in the forecasting repository whether `.forecastbench/` should be tracked.
+The toolkit does not change `.gitignore`. Decide in your forecasting repository whether to track `.forecastbench/`.
 
 ## 1. Download a Question Set
 
-The latest workflow resolves the upstream latest pointer and stores the verified Question Set under its canonical dated filename, never as `latest-llm.json`.
-
-CLI:
+To download the latest round's Question Set, run:
 
 ```console
 uv run fbtk download question
@@ -113,9 +111,9 @@ download = download_question_set()
 print(download.status, download.path)
 ```
 
-For a historical round, provide its Forecast Due Date.
+The toolkit reads ForecastBench's `latest-llm.json` pointer, downloads the Question Set that it names, checks it, and saves it under its dated filename, such as `2024-03-15-llm.json`. It never saves a file named `latest-llm.json`.
 
-CLI:
+To download an earlier round, give its forecast due date:
 
 ```console
 uv run fbtk download question --date 2024-03-15
@@ -132,13 +130,11 @@ download = download_question_set(date(2024, 3, 15))
 print(download.status, download.path)
 ```
 
-Both forms print or return the canonical path under `.forecastbench/datasets/question_sets/` in the current Forecast Workspace.
+Both forms save the Question Set under `.forecastbench/datasets/question_sets/` and return its path.
 
 ## 2. Download a Resolution Set
 
-Resolution Sets are ForecastBench's published, progressively updated records for a Question Set. A Resolution Set download always requires the round's Forecast Due Date; there is no implicit latest selection or round discovery.
-
-CLI:
+A Resolution Set is ForecastBench's record of how a round's questions resolved. ForecastBench updates it as more questions resolve. Give the round's forecast due date. The toolkit does not pick a round for you.
 
 ```console
 uv run fbtk download resolution --date 2024-03-15
@@ -155,25 +151,26 @@ download = download_resolution_set(date(2024, 3, 15))
 print(download.status, download.path)
 ```
 
-Both forms download the exact `<forecast_due_date>_resolution_set.json` artifact and return its canonical path under `.forecastbench/datasets/resolution_sets/` in the current Forecast Workspace. The operation verifies the Resolution Set envelope before making it visible, but treats resolution rows as opaque and permits unresolved entries and additional envelope fields.
+Both forms download `<forecast_due_date>_resolution_set.json`, save it under `.forecastbench/datasets/resolution_sets/`, and return its path. Before it saves the file, the toolkit checks the top-level fields, such as `forecast_due_date` and `question_set`. It does not check the resolution rows, and it accepts unresolved rows and extra top-level fields.
 
-Resolution Set retrieval is independent: it neither requires nor implicitly downloads the corresponding Question Set. Every successful call atomically replaces the managed destination, even when the bytes are unchanged, and reports `DOWNLOADED`; there is no Resolution Set-specific cache status. A download, verification, or replacement failure leaves an existing managed copy untouched.
+A Resolution Set download does not need the Question Set, and it does not download it. Each successful download replaces the saved copy, even when the content has not changed, and reports `DOWNLOADED`. If the download, the check, or the replacement fails, the saved copy stays as it was.
 
 ## 3. Prepare one Forecast Set
 
-Prepare exactly one JSON Forecast Set for the downloaded Question Set. Its filename must follow `<forecast_due_date>.<organization_slug>.<N>.json`, where `N` is `1`, `2`, or `3`, and its `question_set` field must name the exact canonical cached Question Set filename.
+Prepare one JSON Forecast Set for the downloaded Question Set:
 
-Forecast generation is outside the toolkit's scope. Submission Preflight assesses a file that already exists.
+- Name the file `<forecast_due_date>.<organization_slug>.<N>.json`, where `N` is `1`, `2`, or `3`.
+- Set its `question_set` field to the Question Set's dated filename, such as `2024-03-15-llm.json`.
+
+The toolkit does not generate Forecasts. Submission Preflight checks a Forecast Set that you already made.
 
 ## 4. Run Submission Preflight
-
-CLI:
 
 ```console
 uv run fbtk validate 2024-03-15.example_org.1.json
 ```
 
-The command prints only the overall status and Validation Artifact path, for example:
+The command prints the status and the Validation Artifact path, for example:
 
 ```text
 PASS /path/to/forecast-repository/.forecastbench/validation/2024-03-15.example_org.1.validation.md
@@ -192,21 +189,27 @@ else:
     print(result.status, result.artifact_path)
 ```
 
-`validate` and `fbtk validate` accept one Forecast Set path, not a directory, glob, or batch. The exact Question Set must already be present in the current workspace cache because Submission Preflight is offline and never downloads references automatically.
+`validate` and `fbtk validate` take one Forecast Set path. They do not take a directory, a glob, or several files.
 
-Submission Preflight is read-only with respect to the Forecast Set and Question Set: it does not coerce, normalize, repair, or rewrite either input. It writes or atomically replaces only the deterministic Markdown file under `.forecastbench/validation/`.
+Submission Preflight runs offline and never downloads anything. Download the round's Question Set first.
+
+Submission Preflight never changes, fixes, or reformats the Forecast Set or the Question Set. The only file it writes is the Validation Artifact under `.forecastbench/validation/`, which it replaces on each run.
 
 ## 5. Review the Validation Artifact
 
-Open the returned `.validation.md` file before submission. It records the toolkit version; Forecast Set and Question Set paths and SHA-256 hashes; header, filename, Forecast-row, and compatibility checks; separate Market Question and Dataset Question Coverage; skipped checks; and complete Errors and Warnings sections with row and field pointers where applicable.
+Open the `.validation.md` file before you submit. It records these details:
 
-The artifact omits raw Forecast reasoning and other raw payload values so it can be shared for review without duplicating that content. Re-running Submission Preflight for the same Forecast Set atomically replaces the artifact at the same stable path.
+- The toolkit version.
+- The paths and SHA-256 hashes of the Forecast Set and the Question Set.
+- The result of the header, filename, Forecast row, and Question Set compatibility checks, and any check that was skipped.
+- The Market Question and Dataset Question coverage.
+- Every error and warning, with the row and field it applies to when there is one.
+
+The artifact leaves out Forecast reasoning and other raw values from the Forecast Set, so you can share it for review. When you run Submission Preflight again on the same Forecast Set, it replaces the artifact at the same path.
 
 ## 6. Grade a submitted Forecast Set
 
-Grading scores a submitted Forecast Set by the rules of ForecastBench's leaderboard. It reports raw Brier Scores and, once ForecastBench publishes the round's Question Difficulty, the Brier Index. Run it after ForecastBench publishes the round's Resolution Set, and again as more questions resolve.
-
-CLI:
+Grading scores a submitted Forecast Set the way ForecastBench's leaderboard does. It always reports raw Brier Scores. When ForecastBench has published Question Difficulty for the round, it also reports the Brier Index. Grade a Forecast Set once ForecastBench publishes the round's Resolution Set, and again as more questions resolve.
 
 ```console
 uv run fbtk grade 2024-03-15.example_org.1.json
@@ -228,121 +231,115 @@ print(result.market.brier_score, result.dataset.brier_score)
 print(result.overall_brier_index)
 ```
 
-Grading reads the round from the Forecast Set's `question_set` field, which must name a canonical Question Set such as `2024-03-15-llm.json`. It does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
+Grading reads the round from the Forecast Set's `question_set` field, which must name a dated Question Set, such as `2024-03-15-llm.json`. Grading does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
 
-Grading only downloads. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set file.
+Grading only downloads files. It never uploads the Forecast Set or the Grading Artifact, and it never changes the Forecast Set.
 
-### How Grading scores Forecasts
-
-Grading scores every resolved row in the Resolution Set:
-
-- Each Forecast gets a Brier Score of `(forecast - resolved_to)²`. Lower is better.
-- A Market Question Forecast matches on source and id. Its `resolution_date` is ignored.
-- A Dataset Question Forecast matches on source, id, and the first ten characters of its resolution date. Each requested resolution date is a separate Forecast.
-- Sources are compared in lowercase.
-- A row with no usable Forecast gets an Imputed Forecast of 0.5, as ForecastBench does. A Forecast is unusable when its probability is missing, is not a number, or is outside 0 to 1, or when a Dataset Question Forecast names a resolution date that the round did not request.
-- An unresolved Market Question is counted but not scored. Its current market price is ignored.
-- Combination questions, whose id is a list, are left out.
-
-A round requests the resolution dates 7, 30, 90, 180, and 365 days after its forecast due date. Grading also counts every resolution date of a Dataset Question row in the Resolution Set as requested, because older rounds used longer horizons.
-
-ForecastBench rejects a Forecast Set that has two usable Dataset Question Forecasts for the same source, id, and requested resolution date, so Grading stops with an error for one. Duplicate Forecasts on a date that the round did not request are unusable and do not stop Grading. When a Market Question has more than one usable Forecast, Grading scores each one as a separate row, as ForecastBench does. Each row counts toward the scored and unresolved counts, the Brier Score, the Brier Index, and the share of Imputed Forecasts.
-
-ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its Forecasts are Imputed Forecasts. Grading counts the share among resolved Dataset Question rows and all Market Question rows, for each question type and overall, and adds a warning when any share is above 5%.
-
-### Brier Index
-
-The Brier Index is the number on ForecastBench's tournament leaderboard. It adjusts each Brier Score for Question Difficulty, ForecastBench's estimate of the Brier Score that a typical forecaster earns on that outcome, so that rounds of unequal difficulty compare fairly. ForecastBench publishes Question Difficulty in `question_fixed_effects.tournament_leaderboard.json`. [ADR 0004](docs/adr/0004-grade-with-published-question-difficulty.md) records why Grading uses that file.
-
-For each question type, Grading uses the scored rows that have Question Difficulty:
-
-1. The adjusted score is the mean of each Brier Score minus its Question Difficulty.
-2. The rescaled score is the adjusted score plus the mean Question Difficulty of every record of that question type in the file, across all rounds.
-3. The Brier Index is `(1 - √rescaled score) × 100`. 100 is perfect, and 50 matches always forecasting 0.5 on questions of average difficulty.
-
-The overall Brier Index applies step 3 to the mean of the Market Question and Dataset Question rescaled scores, so the two question types have equal weight.
-
-ForecastBench's preliminary leaderboard lists a round before the round joins the tournament leaderboard, and it shows only the Dataset Brier Index. To compare with a number from the preliminary leaderboard, use the Dataset Questions row.
-
-A resolved row without Question Difficulty counts toward the Brier Score but not the Brier Index. The Grading Artifact shows both counts.
-
-The Brier Index is `unavailable`, and a warning says why, in these cases:
-
-- ForecastBench has not published Question Difficulty for the round. A round joins the tournament leaderboard no earlier than 50 days after its forecast due date, and only after enough of its questions resolve. The warning gives that earliest date. Grade again after it.
-- No scored row of that question type has Question Difficulty.
-- The rescaled score is below 0, so it has no square root.
-
-The overall Brier Index also needs a rescaled score for both question types.
-
-ForecastBench estimates Question Difficulty again every night. The Brier Index of a Forecast Set can change between gradings even when no question resolved.
+For the rules that Grading uses to match and score Forecasts and to compute the Brier Index, see [How Grading scores a Forecast Set](docs/grading.md).
 
 ### Refresh and offline use
 
-Each run refreshes two files from `forecastingresearch/forecastbench-datasets` on GitHub: the round's Resolution Set, under `.forecastbench/datasets/resolution_sets/`, and the Question Difficulty file, under `.forecastbench/datasets/question_fixed_effects/`. Grading checks each download and records one of three refresh states for each file:
+Each run downloads two files from `forecastingresearch/forecastbench-datasets` on GitHub, and refreshes the copies in the Forecast Workspace:
+
+- The round's Resolution Set, under `.forecastbench/datasets/resolution_sets/`.
+- The Question Difficulty file, under `.forecastbench/datasets/question_fixed_effects/`.
+
+Grading checks each download and records one of three refresh states for each file:
 
 | Refresh state | Meaning |
 | --- | --- |
 | `UPDATED` | The download differs from the copy in the Forecast Workspace, or there was no copy. Grading replaced the copy. |
-| `UNCHANGED` | The download matches the copy, so Grading left the copy as it was. |
-| `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and adds a warning that gives the reason. |
+| `UNCHANGED` | The download matches the copy. Grading left the copy as it was. |
+| `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and added a warning that gives the reason. |
 
-To grade offline, grade once while you are online so that the Forecast Workspace has both files. If a refresh fails and the Forecast Workspace has no copy of that file, Grading stops with an error.
+To grade offline, first grade once while you are online, so that the Forecast Workspace has both files. If a refresh fails and the Forecast Workspace has no copy of that file, Grading stops with an error.
 
 ## 7. Read the Grading Artifact
 
-Open the returned `.grading.md` file. It has these sections:
+Open the `.grading.md` file. It has these sections:
 
 - **Forecast Set** gives the Forecast Set path, its SHA-256 hash, its Question Set, and the round's forecast due date.
-- **Data** gives the path and refresh state of the Resolution Set and the Question Difficulty file. **Latest Resolution Date** is the latest resolution date among the resolved rows, which shows how far the round had resolved. **Latest Question Difficulty Round** is the latest forecast due date in the Question Difficulty file, which shows which leaderboard update Grading used.
-- **Scores** has one row for Market Questions and one for Dataset Questions. **Scored** counts the resolved Forecasts. **Unresolved** counts the Market Questions that are still open. **Imputed** counts the rows that got an Imputed Forecast. **Brier Score** is the mean Brier Score of the scored rows. **With Question Difficulty** counts the scored rows that have Question Difficulty. **Brier Index** is the Brier Index of those rows. The **Overall** row adds up the counts and gives the overall Brier Index. Its Brier Score is `n/a`, because the leaderboard reports no overall Brier Score.
+- **Data** gives the path and refresh state of the Resolution Set and of the Question Difficulty file. **Latest Resolution Date** is the latest resolution date among the resolved rows. A resolved Market Question can carry a resolution date in the future, so this date can be later than the day you grade. **Latest Question Difficulty Round** is the latest forecast due date in the Question Difficulty file, which shows which leaderboard update Grading used.
+- **Scores** is a table with one row for Market Questions, one for Dataset Questions, and an Overall row. The columns are described below.
 - **Brier Score by source** gives the mean Brier Score for each source, such as `acled` or `polymarket`.
-- **Warnings** lists anything that affects how you read the numbers.
+- **Warnings** lists anything that changes how you read the numbers.
 
-A value is `unavailable` when Grading cannot compute it, such as a Brier Score for a question type with no resolved rows. Grading again replaces the Grading Artifact for that Forecast Set. Warnings never change the exit code. `grade` returns the same numbers in a `GradingResult`.
+The **Scores** table has these columns:
+
+| Column | Meaning |
+| --- | --- |
+| Scored | Forecasts on resolved questions. |
+| Unresolved | Forecasts on Market Questions that are still open. |
+| Imputed | Rows that got an Imputed Forecast of 0.5. |
+| Brier Score | The mean Brier Score of the scored rows. Lower is better. The Overall row shows `n/a`, because the leaderboard reports no overall Brier Score. |
+| With Question Difficulty | Scored rows that have Question Difficulty. |
+| Brier Index | The Brier Index of those rows. Higher is better, and 100 is perfect. |
+
+The Overall row adds up the counts of the other two rows. A value is `unavailable` when Grading cannot compute it, such as a Brier Score for a question type with no resolved rows, or a Brier Index before ForecastBench publishes the round's Question Difficulty. The Warnings section gives the reason.
+
+ForecastBench's preliminary leaderboard shows only the Dataset Brier Index. To compare with a number from that leaderboard, use the Dataset Questions row.
+
+When you grade the same Forecast Set again, Grading replaces its Grading Artifact. `grade` returns the same numbers in a `GradingResult`.
 
 ## Outcomes and exit codes
 
 | Outcome | Meaning | CLI exit code |
 | --- | --- | ---: |
-| `DOWNLOADED` | A verified Question Set was newly installed, or a Resolution Set was successfully refreshed and atomically replaced. | `0` |
-| `ALREADY_PRESENT` | A Question Set's canonical path already contained byte-identical content, so the file was not rewritten. Resolution Set downloads do not return this status. | `0` |
-| `PASS` | Submission Preflight completed with no errors or warnings. | `0` |
-| `PASS_WITH_WARNINGS` | Submission Preflight completed with one or more warnings and no errors; review the artifact before submission. | `0` |
-| `FAIL` | Submission Preflight completed with at least one error; the artifact contains the findings. | `1` |
-| `GRADED` | Grading completed and wrote the Grading Artifact, with or without warnings. | `0` |
-| Operational error or invalid CLI usage | The operation could not complete, or the invocation was invalid; CLI errors are written to standard error. | `2` |
+| `DOWNLOADED` | The toolkit saved a new Question Set, or replaced the saved Resolution Set. | `0` |
+| `ALREADY_PRESENT` | The saved Question Set already had the same content, so the toolkit did not rewrite it. Resolution Set downloads never return this status. | `0` |
+| `PASS` | Submission Preflight found no errors and no warnings. | `0` |
+| `PASS_WITH_WARNINGS` | Submission Preflight found warnings and no errors. Review the artifact before you submit. | `0` |
+| `FAIL` | Submission Preflight found at least one error. The artifact lists the findings. | `1` |
+| `GRADED` | Grading wrote the Grading Artifact. Warnings do not change this outcome. | `0` |
+| Operational error or invalid CLI usage | The command could not run. The CLI writes the error to standard error. | `2` |
 
-`FAIL` is a completed assessment, not an execution failure. Missing Forecast Sets, malformed Forecast Set JSON, missing cached Question Sets, and submission-readiness findings return `FAIL` whenever the Validation Artifact can be written. Python callers receive the result statuses above and catch the single public `ToolkitError` for operational failures.
+`FAIL` is a finished check, not a crash. Submission Preflight returns `FAIL` for a missing Forecast Set, malformed Forecast Set JSON, a missing Question Set, and every submission finding, as long as it can write the Validation Artifact. In Python, the functions return these outcomes and raise `ToolkitError` for operational errors.
 
 ## Recovery
 
-- Missing Question Set: read the exact canonical filename in the `FAIL` artifact, download that round with `uv run fbtk download question --date YYYY-MM-DD`, and rerun Submission Preflight. Validation stays offline and will not fetch it for you.
-- Conflicting cached Question Set: the downloader preserves a Question Set whose bytes differ from verified upstream content and reports an operational error. Compare the cached file with the trusted upstream artifact, then explicitly move or remove the incorrect copy only after deciding which content should be retained; there is no force-overwrite option.
-- Failed Resolution Set refresh: an existing managed Resolution Set remains untouched when download, verification, or replacement fails. Correct the network, upstream publication, or workspace permissions and rerun the command; a successful retry replaces the managed copy unconditionally, and the toolkit keeps no backup or version history.
-- Failed Grading refresh: Grading uses the copy already in the Forecast Workspace and reports `KEPT_EXISTING`. Read the warning in the Grading Artifact, correct the network access, and grade again for current numbers.
-- Submission findings: open the artifact's Errors and Warnings sections, update the Forecast Set in the forecasting workflow, and rerun Submission Preflight. The toolkit reports findings but never repairs or rewrites the Forecast Set.
-- Operational failure: for downloads, check network access and upstream availability; for either operation, check that the current directory is the intended Forecast Workspace and that the relevant inputs and `.forecastbench/` directories are readable or writable as required. Correct the environment and rerun; do not treat exit code `2` as a submission finding.
+- **Missing Question Set.** Read the Question Set filename in the `FAIL` artifact. Download that round with `uv run fbtk download question --date YYYY-MM-DD`, and then run Submission Preflight again.
+- **Conflicting saved Question Set.** When a saved Question Set differs from the content on GitHub, the toolkit keeps the saved file and reports an error. There is no option to overwrite it. Compare the two files, decide which content is right, and then move or remove the wrong copy yourself.
+- **Failed Resolution Set download.** The saved copy stays as it was. Fix the network access, wait for ForecastBench to publish the file, or fix the workspace permissions. Then run the command again. A successful download replaces the saved copy, and the toolkit keeps no backup.
+- **Failed Grading refresh.** Grading uses the copy already in the Forecast Workspace and reports `KEPT_EXISTING`. Read the warning in the Grading Artifact, fix the network access, and grade again for current numbers.
+- **Submission findings.** Read the Errors and Warnings sections of the Validation Artifact. Fix the Forecast Set in your forecasting workflow, and then run Submission Preflight again. The toolkit never fixes or rewrites the Forecast Set.
+- **Operational error.** Check that the current directory is the Forecast Workspace you meant, and that the toolkit can read your files and write `.forecastbench/`. For a download or a grade, also check the network access and whether ForecastBench has published the file. Exit code `2` is not a submission finding.
 
-## Version-one boundaries
+## Scope of version one
 
-Version one has no configurable workspace or workspace override, batch validation, directory scanning, glob expansion, automatic Question Set download during validation, Question Set force overwrite, automatic repair or normalization, validation history, or legacy combination-question Forecast semantics. Resolution Set downloads take one explicitly dated artifact: there is no latest selection, round discovery, batch or date-range retrieval, row-level validation, or Submission Preflight integration. Grading takes one Forecast Set at a time and does not combine rounds, report confidence intervals, or rank teams. The toolkit does not generate Forecasts, upload submissions, manage credentials, or modify `.gitignore`.
+The toolkit handles one Forecast Set or one round at a time, in the current directory. Version one does not include these features:
 
-The public Python interface is intentionally limited to `download_question_set`, `download_resolution_set`, `validate`, `grade`, their result and status values (`QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, `QuestionTypeGrade`, and `RefreshStatus`), and `ToolkitError`. The `fbtk` CLI delegates to those same package-level operations so Python and CLI behavior share one policy implementation.
+- A configurable Forecast Workspace.
+- Checking or grading several Forecast Sets, a directory, or a glob in one run.
+- Downloading a Question Set during Submission Preflight, or overwriting a saved Question Set.
+- Fixing or reformatting a Forecast Set, or keeping a history of Validation Artifacts.
+- Submission Preflight for older Question Sets that have combination questions, whose id is a list.
+- Picking the latest Resolution Set, finding rounds, or downloading several Resolution Sets at once.
+- Checking Resolution Set rows, or using the Resolution Set in Submission Preflight.
+- Combining rounds into one grade, confidence intervals, or a rank among teams.
+- Generating Forecasts, uploading submissions, managing credentials, or changing `.gitignore`.
+
+The public Python interface is limited to these names:
+
+- The functions `download_question_set`, `download_resolution_set`, `validate`, and `grade`.
+- Their result and status types `QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, `QuestionTypeGrade`, and `RefreshStatus`.
+- The exception `ToolkitError`.
+
+The `fbtk` CLI calls the same functions, so the CLI and the Python API behave the same way.
 
 ## Development
 
-The repository uses `uv` and a small Makefile for the common developer and coding-agent workflows:
+The repository uses `uv` and a small Makefile:
 
 | Command | Purpose |
 | --- | --- |
-| `make check` | Run Ruff linting, Ruff format verification, and `ty` type checking. |
-| `make fix` | Apply safe Ruff fixes and formatting, then run `make check`. |
-| `make test` | Run `make check`, then the full pytest suite. |
-| `make build` | Run `make test`, then build the source distribution and wheel. |
-| `make release-check RELEASE_VERSION=<version>` | Require an exact package-version match, then run `make build` without publishing. |
+| `make check` | Run Ruff linting, the Ruff format check, and `ty` type checking. |
+| `make fix` | Apply safe Ruff fixes and formatting, and then run `make check`. |
+| `make test` | Run `make check`, and then the full pytest suite. |
+| `make build` | Run `make test`, and then build the source distribution and the wheel. |
+| `make release-check RELEASE_VERSION=<version>` | Check that the package version matches, and then run `make build`. It does not publish. |
 
-The dependencies deliberately enforce `build → test → check`, so a build cannot proceed after failed linting, formatting, type checking, or tests.
+`make build` runs `make test`, which runs `make check`. A build therefore stops at the first failed lint, format, type, or test check.
 
 Coding agents read [AGENTS.md](AGENTS.md). The maintainer's own agent setup, with pinned skills and personal instructions, is in [docs/maintenance.md](docs/maintenance.md). Contributors don't need it.
 
-Maintainers publish supported exact-tag GitHub versions with the manual [release procedure](docs/releasing.md).
+Maintainers publish each release with a Git tag, following the [release procedure](docs/releasing.md).
