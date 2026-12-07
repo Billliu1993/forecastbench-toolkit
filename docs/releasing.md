@@ -25,7 +25,19 @@ uv version 0.1.0
 
 The command updates both the explicit `[project].version` in `pyproject.toml` and the root package entry in `uv.lock`. If `pyproject.toml` is edited manually instead, run `uv lock` immediately afterward; the release commit must include both files with the same package version.
 
-3. Update version-specific installation and smoke-test examples that should name the new supported release, along with version expectations in `tests/test_release_check.py`, `tests/test_installed_cli.py`, and `tests/test_validate.py`; preserve references that intentionally describe the historical first release.
+3. Find every remaining reference to the previous version. For example, after you move from `0.1.0` to the next version, run:
+
+```console
+git grep -nF '0.1.0'
+```
+
+Step 2 already changed `pyproject.toml` and `uv.lock`, so they no longer match. Update the hits that name the supported release:
+
+- The install commands and wheel file names in `README.md`.
+- The version expectations in `tests/`.
+
+Keep the other hits. The sentences about the first release, `v0.1.0`, in `docs/releasing.md` describe history. The other commands and checks in `docs/releasing.md`, and the usage message in `Makefile`, use `0.1.0` as an example version.
+
 4. Complete and review the release state, then commit the updated metadata, lockfile, tests, and documentation through the normal branch workflow before creating a tag.
 5. From that committed state, run the complete release check with the package version without the `v` prefix:
 
