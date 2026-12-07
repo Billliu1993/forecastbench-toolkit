@@ -22,6 +22,9 @@ _GRADING_STORE = Path(".forecastbench/grading")
 _IMPUTED_FORECAST = 0.5
 _IMPUTED_LIMIT_PERCENT = 5
 _TOURNAMENT_LEADERBOARD_DELAY = timedelta(days=50)
+# ForecastBench's FORECAST_HORIZONS_IN_DAYS, src/helpers/constants.py at commit
+# 6409c5a.
+_FORECAST_HORIZONS_IN_DAYS = (7, 30, 90, 180, 365)
 
 
 class RefreshStatus(StrEnum):
@@ -101,6 +104,7 @@ class _Outcome:
 @dataclass(frozen=True, slots=True)
 class _ResolutionSet:
     outcomes: tuple[_Outcome, ...]
+    dataset_resolution_dates: frozenset[date]
     warnings: tuple[str, ...]
 
 
@@ -150,7 +154,6 @@ def grade(path: str | Path) -> GradingResult:
     forecast_set_content = _read_forecast_set(forecast_set_path)
     forecast_set = _parse_forecast_set(forecast_set_content)
     forecast_due_date = _forecast_due_date(forecast_set)
-    usable_forecasts = _usable_forecasts(forecast_set["forecasts"])
 
     canonical_name = f"{forecast_due_date.isoformat()}_resolution_set.json"
     refreshed_resolution_set = _refresh(
@@ -160,6 +163,10 @@ def grade(path: str | Path) -> GradingResult:
         parse=lambda content: _parse_resolution_set(content, forecast_due_date),
     )
     resolution_set = refreshed_resolution_set.value
+    usable_forecasts = _usable_forecasts(
+        forecast_set["forecasts"],
+        _requested_dates(forecast_due_date, resolution_set),
+    )
     refreshed_difficulty = _refresh(
         workspace / _download._QUESTION_DIFFICULTY_PATH,
         "the Question Difficulty file",
@@ -314,6 +321,7 @@ def _parse_resolution_set(content: bytes, forecast_due_date: date) -> _Resolutio
     _download._verify_resolution_set_round(content, forecast_due_date)
     rows = json.loads(content)["resolutions"]
     outcomes: list[_Outcome] = []
+    dataset_resolution_dates: set[date] = set()
     unknown_sources = Counter[str]()
     for row_number, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
@@ -340,6 +348,8 @@ def _parse_resolution_set(content: bytes, forecast_due_date: date) -> _Resolutio
             raise ToolkitError(
                 f"Resolution Set row {row_number} has an invalid resolution date"
             )
+        if question_type is _QuestionType.DATASET:
+            dataset_resolution_dates.add(resolution_date)
         if not resolved:
             if question_type is _QuestionType.MARKET:
                 # An unresolved Market Question's resolved_to is its current
@@ -363,7 +373,9 @@ def _parse_resolution_set(content: bytes, forecast_due_date: date) -> _Resolutio
         "which Grading leaves out"
         for source, count in sorted(unknown_sources.items())
     )
-    return _ResolutionSet(tuple(outcomes), warnings)
+    return _ResolutionSet(
+        tuple(outcomes), frozenset(dataset_resolution_dates), warnings
+    )
 
 
 def _parse_resolution_date(value: Any) -> date | None:
@@ -443,7 +455,25 @@ def _canonical_date(value: Any) -> date | None:
     return parsed if parsed.isoformat() == value else None
 
 
-def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
+def _requested_dates(
+    forecast_due_date: date, resolution_set: _ResolutionSet
+) -> frozenset[str]:
+    """Return the Dataset Question resolution dates that the round requested.
+
+    The Resolution Set's dates cover older rounds that used longer horizons.
+    """
+    horizon_dates = {
+        forecast_due_date + timedelta(days=days) for days in _FORECAST_HORIZONS_IN_DAYS
+    }
+    return frozenset(
+        requested.isoformat()
+        for requested in horizon_dates | resolution_set.dataset_resolution_dates
+    )
+
+
+def _usable_forecasts(
+    forecasts: list[Any], requested_dates: frozenset[str]
+) -> dict[_MatchKey, float]:
     """Keep the Forecasts that ForecastBench's preparation step keeps.
 
     Follows src/resolve/_prepare.py at ForecastBench commit 6409c5a.
@@ -469,6 +499,8 @@ def _usable_forecasts(forecasts: list[Any]) -> dict[_MatchKey, float]:
         if type(resolution_date) is not str:
             continue
         key = (source, identifier, resolution_date[:10])
+        if key[2] not in requested_dates:
+            continue
         if key in dataset_rows:
             raise ToolkitError(
                 f"Forecast rows {dataset_rows[key]} and {row_number} are duplicate "

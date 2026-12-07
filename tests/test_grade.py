@@ -602,7 +602,50 @@ def test_duplicate_dataset_question_forecasts_raise(
             forecasts=[_dataset_forecast(), FORECASTS[0], duplicate],
         )
 
-    assert not (tmp_path / ".forecastbench").exists()
+    assert not (tmp_path / ".forecastbench" / "grading").exists()
+
+
+@pytest.mark.parametrize(
+    "resolution_date",
+    # 2026-10-17 is the forecast due date plus the 90-day horizon, which the
+    # Resolution Set does not have. Only the Resolution Set's open row requests
+    # 2029-07-18, as an older round's longer horizon would.
+    ["2026-10-17", "2029-07-18"],
+    ids=["horizon", "resolution-set-row"],
+)
+def test_duplicate_dataset_question_forecasts_on_any_requested_date_raise(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    resolution_date: str,
+) -> None:
+    open_row = {**RESOLUTIONS[3], "resolution_date": "2029-07-18", "resolved": False}
+    duplicate = _dataset_forecast(resolution_date=resolution_date)
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match="Forecast rows 1 and 2 are duplicate Dataset Question Forecasts",
+    ):
+        _grade(
+            monkeypatch,
+            tmp_path,
+            forecasts=[duplicate, duplicate],
+            resolutions=[*RESOLUTIONS, open_row],
+        )
+
+
+def test_duplicate_dataset_question_forecasts_on_an_unrequested_date_are_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # ForecastBench drops a Forecast on a date that the round did not request
+    # before it checks for duplicates, so the hand-worked grade stands.
+    duplicate = _dataset_forecast(0.9, "2030-01-01")
+
+    result = _grade(monkeypatch, tmp_path, forecasts=[*FORECASTS, duplicate, duplicate])
+
+    assert (result.dataset.scored, result.dataset.imputed) == (3, 1)
+    assert result.dataset.brier_score == pytest.approx(0.15)
+    assert result.market.brier_score == pytest.approx(0.065)
 
 
 def test_an_unusable_duplicate_dataset_question_forecast_is_dropped_first(
