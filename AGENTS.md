@@ -34,6 +34,14 @@
 
 Skills from `mattpocock/skills` live in the gitignored `.agents/skills/` and `.claude/skills/`, pinned by `skills-lock.json`. When a skill named here is missing, restore them with `npx skills install -a codex -a claude-code`. To add, remove, or update a skill, follow `docs/maintenance.md`.
 
+### Issue tracker
+
+GitHub Issues in `Billliu1993/forecastbench-toolkit`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The 5 default triage labels. See `docs/agents/triage-labels.md`.
+
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
