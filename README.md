@@ -246,7 +246,7 @@ Grading scores every resolved row in the Resolution Set:
 
 A round requests the resolution dates 7, 30, 90, 180, and 365 days after its forecast due date. Grading also counts every resolution date of a Dataset Question row in the Resolution Set as requested, because older rounds used longer horizons.
 
-ForecastBench rejects a Forecast Set that has two usable Dataset Question Forecasts for the same source, id, and requested resolution date, so Grading stops with an error for one. Duplicate Forecasts on a date that the round did not request are unusable and do not stop Grading. When a Market Question has more than one usable Forecast, Grading scores the first.
+ForecastBench rejects a Forecast Set that has two usable Dataset Question Forecasts for the same source, id, and requested resolution date, so Grading stops with an error for one. Duplicate Forecasts on a date that the round did not request are unusable and do not stop Grading. When a Market Question has more than one usable Forecast, Grading scores each one as a separate row, as ForecastBench does. Each row counts toward the scored and unresolved counts, the Brier Score, the Brier Index, and the share of Imputed Forecasts.
 
 ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its Forecasts are Imputed Forecasts. Grading counts the share among resolved Dataset Question rows and all Market Question rows, for each question type and overall, and adds a warning when any share is above 5%.
 

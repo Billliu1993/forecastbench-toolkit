@@ -663,21 +663,54 @@ def test_an_unusable_duplicate_dataset_question_forecast_is_dropped_first(
     assert result.dataset.brier_score == pytest.approx(0.16)
 
 
-def test_the_first_usable_market_question_forecast_is_scored(
+def test_every_usable_market_question_forecast_is_a_row(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    def market(identifier: str, source: str, probability: Any) -> dict[str, Any]:
+        return {
+            "id": identifier,
+            "source": source,
+            "forecast": probability,
+            "resolution_date": None,
+        }
+
+    m4 = {**RESOLUTIONS[1], "id": "m4"}
     forecasts = [
-        {"id": "m1", "source": "manifold", "forecast": 1.5, "resolution_date": None},
-        {"id": "m1", "source": "manifold", "forecast": 0.8, "resolution_date": None},
-        {"id": "m1", "source": "manifold", "forecast": 0.1, "resolution_date": None},
+        market("m1", "manifold", 1.5),
+        market("m1", "manifold", 0.9),
+        market("m1", "manifold", 0.1),
+        market("m2", "polymarket", 0.3),
+        market("m3", "metaculus", 0.5),
+        market("m3", "metaculus", 0.6),
     ]
 
     result = _grade(
-        monkeypatch, tmp_path, forecasts=forecasts, resolutions=[RESOLUTIONS[0]]
+        monkeypatch,
+        tmp_path,
+        forecasts=forecasts,
+        resolutions=[*RESOLUTIONS[:3], m4],
     )
 
-    assert result.market.brier_score == pytest.approx(0.04)
+    # ForecastBench joins each Market Question row with every usable Forecast.
+    # m1 gives (0.9 - 1)² = 0.01 and (0.1 - 1)² = 0.81, m2 gives
+    # (0.3 - 0)² = 0.09, and m4 has no Forecast, so (0.5 - 0)² = 0.25. The mean
+    # is 1.16 / 4 = 0.29. m3 is open and counts twice.
+    assert (result.market.scored, result.market.unresolved) == (4, 2)
+    assert result.market.imputed == 1
+    assert result.market.brier_score == pytest.approx(0.29)
+    # m4 has no Question Difficulty. Adjusted: 0.01 - 0.10, 0.81 - 0.10, and
+    # 0.09 - 0.20, a mean of 0.17. The file-wide Market Question mean is
+    # (0.30 + 0.10 + 0.20) / 3 = 0.20, so rescaled is 0.37.
+    assert result.market.with_question_difficulty == 3
+    assert result.market.brier_index == pytest.approx((1 - 0.37**0.5) * 100)
+    assert result.warnings == (
+        (
+            "Imputed Forecasts are above ForecastBench's 5% limit: Market "
+            "Questions 1/6 (16.67%), all questions 1/6 (16.67%). ForecastBench "
+            "leaves this Forecast Set off the leaderboard"
+        ),
+    )
 
 
 def _market_resolutions(resolved: int, unresolved: int = 0) -> list[dict[str, Any]]:

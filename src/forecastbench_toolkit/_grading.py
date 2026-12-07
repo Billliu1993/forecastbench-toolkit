@@ -473,12 +473,15 @@ def _requested_dates(
 
 def _usable_forecasts(
     forecasts: list[Any], requested_dates: frozenset[str]
-) -> dict[_MatchKey, float]:
+) -> dict[_MatchKey, list[float]]:
     """Keep the Forecasts that ForecastBench's preparation step keeps.
+
+    Each key holds its probabilities in Forecast Set order. A Market Question
+    key can hold several, because ForecastBench scores each one.
 
     Follows src/resolve/_prepare.py at ForecastBench commit 6409c5a.
     """
-    usable: dict[_MatchKey, float] = {}
+    usable: dict[_MatchKey, list[float]] = {}
     dataset_rows: dict[_MatchKey, int] = {}
     for row_number, forecast in enumerate(forecasts, start=1):
         if not isinstance(forecast, dict):
@@ -493,7 +496,7 @@ def _usable_forecasts(
         if question_type is None or not _is_probability(probability):
             continue
         if question_type is _QuestionType.MARKET:
-            usable.setdefault((source, identifier, None), float(probability))
+            usable.setdefault((source, identifier, None), []).append(float(probability))
             continue
         resolution_date = forecast.get("resolution_date")
         if type(resolution_date) is not str:
@@ -509,7 +512,7 @@ def _usable_forecasts(
                 "a Forecast Set with duplicate Dataset Question Forecasts"
             )
         dataset_rows[key] = row_number
-        usable[key] = float(probability)
+        usable[key] = [float(probability)]
     return usable
 
 
@@ -519,22 +522,24 @@ def _is_probability(value: Any) -> bool:
 
 def _score(
     outcomes: tuple[_Outcome, ...],
-    usable_forecasts: dict[_MatchKey, float],
+    usable_forecasts: dict[_MatchKey, list[float]],
 ) -> tuple[list[_ScoredForecast], Counter[_QuestionType], Counter[_QuestionType]]:
+    """Join each outcome with each of its Forecasts, one row per Forecast."""
     scored: list[_ScoredForecast] = []
     unresolved = Counter[_QuestionType]()
     imputed = Counter[_QuestionType]()
     for outcome in outcomes:
-        forecast = usable_forecasts.get(outcome.key)
-        if forecast is None:
+        forecasts = usable_forecasts.get(outcome.key)
+        if forecasts is None:
             imputed[outcome.question_type] += 1
-            forecast = _IMPUTED_FORECAST
-        if outcome.resolved_to is None:
-            unresolved[outcome.question_type] += 1
-        else:
-            scored.append(
-                _ScoredForecast(outcome, (forecast - outcome.resolved_to) ** 2)
-            )
+            forecasts = [_IMPUTED_FORECAST]
+        for forecast in forecasts:
+            if outcome.resolved_to is None:
+                unresolved[outcome.question_type] += 1
+            else:
+                scored.append(
+                    _ScoredForecast(outcome, (forecast - outcome.resolved_to) ** 2)
+                )
     return scored, unresolved, imputed
 
 
