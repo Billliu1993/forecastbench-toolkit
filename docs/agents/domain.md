@@ -16,7 +16,8 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 ├── GLOSSARY.md
 ├── docs/adr/
 │   ├── 0001-organization-slug-in-forecast-set-filenames.md
-│   └── 0002-use-package-functions-with-an-implicit-current-workspace.md
+│   ├── 0002-use-package-functions-with-an-implicit-current-workspace.md
+│   └── 0003-publish-immutable-github-releases.md
 └── src/forecastbench_toolkit/
 ```
 

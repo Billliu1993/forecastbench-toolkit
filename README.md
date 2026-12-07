@@ -239,4 +239,6 @@ The repository uses `uv` and a small Makefile for the common developer and codin
 
 The dependencies deliberately enforce `build → test → check`, so a build cannot proceed after failed linting, formatting, type checking, or tests.
 
+Coding agents use skills from `mattpocock/skills`, pinned in `skills-lock.json`. The skill files are not committed, so restore them after you clone with `npx skills install -a codex -a claude-code`, which needs Node.js 22.20 or later. [Maintaining the agent setup](docs/maintenance.md) covers updates.
+
 Maintainers publish supported exact-tag GitHub versions with the manual [release procedure](docs/releasing.md).

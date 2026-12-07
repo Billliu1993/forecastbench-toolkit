@@ -1,15 +1,12 @@
+# AGENTS.md
+
+ForecastBench Toolkit is a Python package and the `fbtk` CLI. It downloads Question Sets and Resolution Sets, and runs Submission Preflight on a Forecast Set.
+
 ## Project Basics
 
 - Python version: 3.12 or newer.
 - Use `uv` for environment and dependency management.
-
-## Common Commands
-
-- `make check` runs Ruff linting, Ruff format verification, and `ty` type checking.
-- `make fix` applies safe Ruff fixes and formatting, then runs `make check`.
-- `make test` runs `make check` before the full pytest suite.
-- `make build` runs `make test` before building the source distribution and wheel.
-- `make release-check RELEASE_VERSION=<version>` requires an exact package-version match before delegating to `make build`; it does not publish or change release state.
+- Run `make test` before you commit: it runs Ruff, the Ruff format check, `ty`, and pytest. `make fix` applies safe Ruff fixes. The `Makefile` has the other targets.
 
 ## Git and pull requests
 
