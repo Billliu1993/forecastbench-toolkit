@@ -8,7 +8,7 @@ from datetime import date
 from enum import StrEnum
 from http.client import HTTPException
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -182,7 +182,7 @@ def _verified_latest_pointer(content: bytes) -> str:
 def _verified_canonical_name(content: bytes) -> str:
     try:
         document = json.loads(content, parse_constant=_reject_non_standard_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(
             "The downloaded Question Set is not readable JSON"
         ) from error
@@ -223,10 +223,11 @@ def _verified_canonical_name(content: bytes) -> str:
     return expected_name
 
 
-def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> None:
+def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> list[Any]:
+    """Check the Resolution Set's envelope and return its resolution rows."""
     try:
         document = json.loads(content, parse_constant=_reject_non_standard_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(
             "The downloaded Resolution Set is not readable JSON"
         ) from error
@@ -258,10 +259,12 @@ def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> No
         raise ToolkitError(
             "The downloaded Resolution Set has invalid question_set metadata"
         )
-    if not isinstance(document.get("resolutions"), list):
+    resolutions = document.get("resolutions")
+    if not isinstance(resolutions, list):
         raise ToolkitError(
             "The downloaded Resolution Set has invalid resolutions metadata"
         )
+    return resolutions
 
 
 def _reject_non_standard_constant(value: str) -> object:

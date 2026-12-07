@@ -320,8 +320,7 @@ def _forecast_due_date(forecast_set: dict[str, Any]) -> date:
 
 
 def _parse_resolution_set(content: bytes, forecast_due_date: date) -> _ResolutionSet:
-    _download._verify_resolution_set_round(content, forecast_due_date)
-    rows = json.loads(content)["resolutions"]
+    rows = _download._verify_resolution_set_round(content, forecast_due_date)
     outcomes: list[_Outcome] = []
     dataset_resolution_dates: set[date] = set()
     unknown_sources = Counter[str]()
@@ -404,7 +403,7 @@ def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
         records = json.loads(
             content, parse_constant=_download._reject_non_standard_constant
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(
             "The Question Difficulty file is not readable JSON"
         ) from error

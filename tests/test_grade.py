@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 import forecastbench_toolkit
-from forecastbench_toolkit import _download
+from forecastbench_toolkit import _download, cli
 
 RESOLUTIONS: list[dict[str, Any]] = [
     {
@@ -65,6 +65,8 @@ RESOLUTIONS: list[dict[str, Any]] = [
 
 # Too large to convert to a float.
 HUGE_INTEGER = 10**400
+# Too deep for json.loads, which raises RecursionError.
+DEEPLY_NESTED = b"[" * 100000 + b"]" * 100000
 
 FORECASTS: list[dict[str, Any]] = [
     {"id": "m1", "source": "manifold", "forecast": 0.8, "resolution_date": None},
@@ -864,6 +866,7 @@ RESOLUTION_SET_COPY = WorkspaceCopy(
         _resolution_set().replace(b"2026-07-19", b"2026-07-12"),
         _resolution_set(["not a row"]),
         _resolution_set([RESOLUTIONS[0] | {"resolved_to": HUGE_INTEGER}]),
+        DEEPLY_NESTED,
     ),
 )
 QUESTION_DIFFICULTY_COPY = WorkspaceCopy(
@@ -881,6 +884,7 @@ QUESTION_DIFFICULTY_COPY = WorkspaceCopy(
         _question_difficulty(
             [QUESTION_DIFFICULTY[0] | {"question_fixed_effect": HUGE_INTEGER}]
         ),
+        DEEPLY_NESTED,
     ),
 )
 WORKSPACE_COPIES = [
@@ -1014,6 +1018,29 @@ def test_a_failed_refresh_with_no_copy_raises(
         _grade_with_source(monkeypatch, tmp_path, source)
 
     assert not (tmp_path / ".forecastbench" / "grading").exists()
+
+
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
+def test_fbtk_grade_reports_an_unreadable_download_with_no_copy_as_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    copy: WorkspaceCopy,
+) -> None:
+    forecast_set_path = _write_forecast_set(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_download, "_source", FakeSource(**{copy.name: DEEPLY_NESTED}))
+
+    exit_code = cli.main(["grade", str(forecast_set_path)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert captured.err.startswith(
+        f"ERROR Could not refresh {copy.description}, and the Forecast Workspace "
+        "has no copy of it: "
+    )
+    assert not (tmp_path / copy.path).exists()
 
 
 @pytest.mark.parametrize("copy", WORKSPACE_COPIES)
