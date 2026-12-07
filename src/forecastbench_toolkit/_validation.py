@@ -3,9 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
-import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from enum import StrEnum
@@ -14,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ._errors import ToolkitError
+from ._files import replace_atomically
 
 _QUESTION_SET_STORE = Path(".forecastbench/datasets/question_sets")
 _VALIDATION_STORE = Path(".forecastbench/validation")
@@ -531,7 +530,9 @@ def _write_validation_result(
     )
     report += _render_findings("Errors", errors)
     report += _render_findings("Warnings", warnings)
-    _write_validation_artifact(artifact.artifact_path, report)
+    replace_atomically(
+        report, artifact.artifact_path, action="write the Validation Artifact"
+    )
     return ValidationResult(status, artifact.artifact_path)
 
 
@@ -569,35 +570,6 @@ def _render_coverage(
         f"- Dataset Questions: {compatibility.dataset.covered}/"
         f"{compatibility.dataset.expected} ({compatibility.dataset.percentage:.2f}%)\n"
     )
-
-
-def _write_validation_artifact(artifact_path: Path, report: str) -> None:
-    temporary_path: Path | None = None
-    try:
-        artifact_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=artifact_path.parent,
-            prefix=f".{artifact_path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(report.encode("utf-8"))
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, artifact_path)
-        temporary_path = None
-    except (OSError, UnicodeError) as error:
-        raise ToolkitError(
-            f"Could not write the Validation Artifact at {artifact_path}"
-        ) from error
-    finally:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _sha256(content: bytes) -> str:

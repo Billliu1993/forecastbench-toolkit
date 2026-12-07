@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ._errors import ToolkitError
+from ._files import replace_atomically
 
 _QUESTION_SET_BASE_URL = (
     "https://raw.githubusercontent.com/forecastingresearch/"
@@ -139,7 +140,7 @@ def download_resolution_set(forecast_due_date: date) -> ResolutionSetDownload:
     content = _source.download_resolution_set(canonical_name)
     _verify_resolution_set_round(content, forecast_due_date)
     destination = workspace / _RESOLUTION_SET_STORE / canonical_name
-    _replace_atomically(content, destination)
+    replace_atomically(content, destination, action="install the Resolution Set")
     return ResolutionSetDownload(DownloadStatus.DOWNLOADED, destination)
 
 
@@ -289,34 +290,6 @@ def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
     except OSError as error:
         raise ToolkitError(
             f"Could not install the Question Set at {destination}"
-        ) from error
-    finally:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-
-def _replace_atomically(content: bytes, destination: Path) -> None:
-    temporary_path: Path | None = None
-    try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=destination.parent,
-            prefix=f".{destination.name}.",
-            suffix=".tmp",
-        )
-        temporary_path = Path(temporary_name)
-        with os.fdopen(descriptor, "wb") as temporary_file:
-            temporary_file.write(content)
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, destination)
-        temporary_path = None
-    except OSError as error:
-        raise ToolkitError(
-            f"Could not install the Resolution Set at {destination}"
         ) from error
     finally:
         if temporary_path is not None:
