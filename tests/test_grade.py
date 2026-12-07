@@ -290,7 +290,7 @@ def test_grades_a_hand_worked_forecast_set(
 
     assert artifact_path.read_text(encoding="utf-8") == (
         "# ForecastBench Grading\n\n"
-        "Toolkit Version: 0.1.0\n\n"
+        "Toolkit Version: 0.1.1\n\n"
         "## Forecast Set\n\n"
         f"- Forecast Set Path: {forecast_set_path}\n"
         "- Forecast Set SHA-256: "
