@@ -1,25 +1,19 @@
+# AGENTS.md
+
+ForecastBench Toolkit is a Python package and the `fbtk` CLI. It downloads Question Sets and Resolution Sets, and runs Submission Preflight on a Forecast Set.
+
 ## Project Basics
 
 - Python version: 3.12 or newer.
 - Use `uv` for environment and dependency management.
-- Keep project runtime, development, test, fixture-generation, and documentation toolchains Python-only.
+- Run `make test` before you commit: it runs Ruff, the Ruff format check, `ty`, and pytest. `make fix` applies safe Ruff fixes. The `Makefile` has the other targets.
 
-## Working Style
+## Git and pull requests
 
-- Prefer simple, local changes over broad refactors.
-- Do not add dependencies unless they are clearly needed.
-- Format commit messages according to [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) using `<type>[optional scope]: <description>`.
-- Update this file as real conventions, commands, or test workflows emerge.
+- **Ask first** before changing `main` on the remote, whatever a skill says: pushing to it, merging a PR into it, or rewriting its history. Work freely on your own branches, including force-pushes and opening PRs.
+- **Commit messages**: follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `<type>[optional scope]: <description>`.
 
-## Common Commands
+## Domain
 
-- `make check` runs Ruff linting, Ruff format verification, and `ty` type checking.
-- `make fix` applies safe Ruff fixes and formatting, then runs `make check`.
-- `make test` runs `make check` before the full pytest suite.
-- `make build` runs `make test` before building the source distribution and wheel.
-- `make release-check RELEASE_VERSION=<version>` requires an exact package-version match before delegating to `make build`; it does not publish or change release state.
-
-## Documentation Style
-
-- Write each prose paragraph or list item on a single physical line; do not hard-wrap sentences to a fixed column.
-- Keep structural line breaks for headings, lists, tables, and fenced code blocks.
+- `GLOSSARY.md` defines the domain terms, such as Question Set, Forecast Set, and Submission Preflight. Use those terms in code, tests, docs, and issues.
+- `docs/adr/` records the design decisions. Read the ADRs that touch the area you change.

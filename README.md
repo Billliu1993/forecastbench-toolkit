@@ -239,4 +239,6 @@ The repository uses `uv` and a small Makefile for the common developer and codin
 
 The dependencies deliberately enforce `build → test → check`, so a build cannot proceed after failed linting, formatting, type checking, or tests.
 
+Coding agents read [AGENTS.md](AGENTS.md). The maintainer's own agent setup, with pinned skills and personal instructions, is in [docs/maintenance.md](docs/maintenance.md). Contributors don't need it.
+
 Maintainers publish supported exact-tag GitHub versions with the manual [release procedure](docs/releasing.md).
