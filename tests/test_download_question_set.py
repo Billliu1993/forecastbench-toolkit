@@ -209,6 +209,9 @@ def test_rejects_invalid_latest_pointer_before_downloading_question_set(
     ("content", "message"),
     [
         (b"{", "readable JSON"),
+        pytest.param(
+            b"[" * 100000 + b"]" * 100000, "readable JSON", id="deeply-nested"
+        ),
         (
             QUESTION_SET.replace(
                 b'"forecast_due_date": "2026-07-19",\n  ',

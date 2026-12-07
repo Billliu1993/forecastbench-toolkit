@@ -8,11 +8,12 @@ from datetime import date
 from enum import StrEnum
 from http.client import HTTPException
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ._errors import ToolkitError
+from ._files import replace_atomically
 
 _QUESTION_SET_BASE_URL = (
     "https://raw.githubusercontent.com/forecastingresearch/"
@@ -25,6 +26,15 @@ _RESOLUTION_SET_BASE_URL = (
     "forecastbench-datasets/main/datasets/resolution_sets/"
 )
 _RESOLUTION_SET_STORE = Path(".forecastbench/datasets/resolution_sets")
+_QUESTION_DIFFICULTY_NAME = "question_fixed_effects.tournament_leaderboard.json"
+_QUESTION_DIFFICULTY_URL = (
+    "https://raw.githubusercontent.com/forecastingresearch/"
+    "forecastbench-datasets/main/datasets/question_fixed_effects/"
+    f"{_QUESTION_DIFFICULTY_NAME}"
+)
+_QUESTION_DIFFICULTY_PATH = (
+    Path(".forecastbench/datasets/question_fixed_effects") / _QUESTION_DIFFICULTY_NAME
+)
 _INVALID_LATEST_POINTER = (
     "The GitHub latest pointer does not identify a canonical Question Set"
 )
@@ -54,6 +64,8 @@ class _ArtifactSource(Protocol):
 
     def download_resolution_set(self, canonical_name: str) -> bytes: ...
 
+    def download_question_difficulty(self) -> bytes: ...
+
 
 class _GitHubSource:
     def get_latest_question_set_name(self) -> bytes:
@@ -72,6 +84,12 @@ class _GitHubSource:
         return self._download(
             f"{_RESOLUTION_SET_BASE_URL}{canonical_name}",
             description=f"Resolution Set {canonical_name}",
+        )
+
+    def download_question_difficulty(self) -> bytes:
+        return self._download(
+            _QUESTION_DIFFICULTY_URL,
+            description="the Question Difficulty file",
         )
 
     def _download(self, url: str, *, description: str) -> bytes:
@@ -139,7 +157,7 @@ def download_resolution_set(forecast_due_date: date) -> ResolutionSetDownload:
     content = _source.download_resolution_set(canonical_name)
     _verify_resolution_set_round(content, forecast_due_date)
     destination = workspace / _RESOLUTION_SET_STORE / canonical_name
-    _replace_atomically(content, destination)
+    replace_atomically(content, destination, action="install the Resolution Set")
     return ResolutionSetDownload(DownloadStatus.DOWNLOADED, destination)
 
 
@@ -164,7 +182,7 @@ def _verified_latest_pointer(content: bytes) -> str:
 def _verified_canonical_name(content: bytes) -> str:
     try:
         document = json.loads(content, parse_constant=_reject_non_standard_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(
             "The downloaded Question Set is not readable JSON"
         ) from error
@@ -205,10 +223,11 @@ def _verified_canonical_name(content: bytes) -> str:
     return expected_name
 
 
-def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> None:
+def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> list[Any]:
+    """Check the Resolution Set's envelope and return its resolution rows."""
     try:
         document = json.loads(content, parse_constant=_reject_non_standard_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise ToolkitError(
             "The downloaded Resolution Set is not readable JSON"
         ) from error
@@ -240,10 +259,12 @@ def _verify_resolution_set_round(content: bytes, requested_due_date: date) -> No
         raise ToolkitError(
             "The downloaded Resolution Set has invalid question_set metadata"
         )
-    if not isinstance(document.get("resolutions"), list):
+    resolutions = document.get("resolutions")
+    if not isinstance(resolutions, list):
         raise ToolkitError(
             "The downloaded Resolution Set has invalid resolutions metadata"
         )
+    return resolutions
 
 
 def _reject_non_standard_constant(value: str) -> object:
@@ -289,34 +310,6 @@ def _install_atomically(content: bytes, destination: Path) -> DownloadStatus:
     except OSError as error:
         raise ToolkitError(
             f"Could not install the Question Set at {destination}"
-        ) from error
-    finally:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-
-def _replace_atomically(content: bytes, destination: Path) -> None:
-    temporary_path: Path | None = None
-    try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=destination.parent,
-            prefix=f".{destination.name}.",
-            suffix=".tmp",
-        )
-        temporary_path = Path(temporary_name)
-        with os.fdopen(descriptor, "wb") as temporary_file:
-            temporary_file.write(content)
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, destination)
-        temporary_path = None
-    except OSError as error:
-        raise ToolkitError(
-            f"Could not install the Resolution Set at {destination}"
         ) from error
     finally:
         if temporary_path is not None:

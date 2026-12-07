@@ -33,6 +33,17 @@ RESOLUTION_SET = {
     "resolutions": [],
 }
 
+QUESTION_DIFFICULTY = [
+    {
+        "forecast_due_date": "2026-07-12",
+        "source": "manifold",
+        "id": "market-0",
+        "horizon": None,
+        "leaderboard_type": "tournament",
+        "question_fixed_effect": 0.2,
+    }
+]
+
 FORECAST_SET = {
     "organization": "ACME, Inc.",
     "model": "Example Model",
@@ -209,6 +220,30 @@ def test_installed_command_uses_only_the_current_forecast_workspace(
     assert f"- Forecast Set Path: {forecast_set_path}" in artifact
     assert f"- Question Set Path: {question_set_path}" in artifact
 
+    grading = _run(
+        [str(installed_toolkit.fbtk), "grade", forecast_set_path.name],
+        cwd=forecast_repository,
+        env=environment,
+    )
+    grading_artifact_path = (
+        forecast_repository
+        / ".forecastbench"
+        / "grading"
+        / "2026-07-19.acme_inc.1.grading.md"
+    )
+    assert grading.stdout == f"GRADED {grading_artifact_path}\n"
+    question_difficulty_path = (
+        forecast_repository
+        / ".forecastbench"
+        / "datasets"
+        / "question_fixed_effects"
+        / "question_fixed_effects.tournament_leaderboard.json"
+    )
+    assert json.loads(question_difficulty_path.read_bytes()) == QUESTION_DIFFICULTY
+    assert "- Question Difficulty Refresh: UPDATED" in (
+        grading_artifact_path.read_text(encoding="utf-8")
+    )
+
     assert not (project_root / ".forecastbench").exists()
     assert not (installed_toolkit.prefix / ".forecastbench").exists()
 
@@ -229,9 +264,11 @@ def test_installed_distribution_has_the_supported_public_surface_and_no_dependen
                 "assert sorted(d.metadata['Name'] for d in metadata.distributions()) "
                 "== ['forecastbench-toolkit']; "
                 "assert toolkit.__all__ == "
-                "['DownloadStatus', 'QuestionSetDownload', 'ResolutionSetDownload', "
+                "['DownloadStatus', 'GradingResult', 'QuestionSetDownload', "
+                "'QuestionTypeGrade', 'RefreshStatus', 'ResolutionSetDownload', "
                 "'ToolkitError', 'ValidationResult', 'ValidationStatus', "
-                "'download_question_set', 'download_resolution_set', 'validate']; "
+                "'download_question_set', 'download_resolution_set', 'grade', "
+                "'validate']; "
                 "print(distribution.version)"
             ),
         ]
@@ -244,6 +281,7 @@ def _write_network_stub(path: Path) -> None:
     path.mkdir()
     question_set = json.dumps(QUESTION_SET).encode()
     resolution_set = json.dumps(RESOLUTION_SET).encode()
+    question_difficulty = json.dumps(QUESTION_DIFFICULTY).encode()
     (path / "sitecustomize.py").write_text(
         "from urllib import request\n"
         "\n"
@@ -267,6 +305,12 @@ def _write_network_stub(path: Path) -> None:
         "        return Response(b'2026-07-19-llm.json')\n"
         "    if resource.full_url.endswith('/2026-07-19_resolution_set.json'):\n"
         f"        return Response({resolution_set!r})\n"
+        "    if resource.full_url == (\n"
+        "        'https://raw.githubusercontent.com/forecastingresearch/'\n"
+        "        'forecastbench-datasets/main/datasets/question_fixed_effects/'\n"
+        "        'question_fixed_effects.tournament_leaderboard.json'\n"
+        "    ):\n"
+        f"        return Response({question_difficulty!r})\n"
         f"    return Response({question_set!r})\n"
         "\n"
         "request.urlopen = urlopen\n",

@@ -101,6 +101,9 @@ def test_rejects_a_different_round_before_replacing_resolution_set(
     ("content", "message"),
     [
         (b"{", "readable JSON"),
+        pytest.param(
+            b"[" * 100000 + b"]" * 100000, "readable JSON", id="deeply-nested"
+        ),
         (
             RESOLUTION_SET.replace(b'"resolutions": []', b'"resolutions": [NaN]'),
             "readable JSON",
