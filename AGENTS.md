@@ -3,10 +3,6 @@
 - Python version: 3.12 or newer.
 - Use `uv` for environment and dependency management.
 
-## Working Style
-
-- Format commit messages according to [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) using `<type>[optional scope]: <description>`.
-
 ## Common Commands
 
 - `make check` runs Ruff linting, Ruff format verification, and `ty` type checking.
@@ -19,6 +15,7 @@
 
 - **Ask first** before changing `main` on the remote, whatever a skill says: pushing to it, merging a PR into it, or rewriting its history. Work freely on your own branches, including force-pushes and opening PRs.
 - **PR bodies**: write them with the `pr` skill.
+- **Commit messages**: follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `<type>[optional scope]: <description>`.
 
 ## Writing
 
