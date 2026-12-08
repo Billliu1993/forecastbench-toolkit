@@ -79,3 +79,12 @@ Then rerun `/setup-matt-pocock-skills` to regenerate `docs/agents/`, and commit 
 ## pstack
 
 pstack is a Claude Code plugin from the `cursor-plugins` marketplace. `.claude/settings.local.json` turns it on for your sessions in this repo and turns on auto-update for the marketplace (see [Set up a machine](#set-up-a-machine)). A new version loads in the next session. The releases are the commits under [cursor/plugins/pstack](https://github.com/cursor/plugins/commits/main/pstack).
+
+pstack's `/pstack:poteto-mode` runs the `deslop` skill before each commit. That skill is in the `cursor-team-kit` plugin, and the marketplace doesn't offer that plugin to Claude Code. Link the skill from the marketplace clone, once per machine:
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s ~/.claude/plugins/marketplaces/cursor-plugins/cursor-team-kit/skills/deslop ~/.claude/skills/deslop
+```
+
+The link points into the marketplace clone, so the skill updates when the marketplace does.
