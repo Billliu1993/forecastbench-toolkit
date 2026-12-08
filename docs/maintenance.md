@@ -42,6 +42,8 @@ Run these steps from the repo root.
    ln -s ~/.claude/plugins/marketplaces/cursor-plugins/cursor-team-kit/skills/deslop ~/.claude/skills/deslop
    ```
 
+5. Start Claude Code and run `/memory`. Check that it lists `AGENTS.md` and `CLAUDE.local.md`.
+
 ## Update the skills
 
 [scripts/update-skills.sh](../scripts/update-skills.sh) wraps `npx skills update` and needs `gh`, logged in. Work on a branch from `main`.
