@@ -14,7 +14,7 @@ Do these steps once per clone, from the repo root. The two files in steps 2 and 
    npx skills install -a codex -a claude-code
    ```
 
-2. Copy `CLAUDE.local.md` from another clone. Claude Code loads it after `AGENTS.md`. It holds the maintainer's instructions: PR bodies with the `pr` skill, the pstack writing rules, and pointers to `docs/agents/`.
+2. Copy `CLAUDE.local.md` from another clone. Claude Code loads it after `AGENTS.md`. It holds the maintainer's instructions: the pstack writing rules and pointers to `docs/agents/`.
 
 3. Create `.claude/settings.local.json`. It turns on pstack with auto-update and asks before `gh pr merge`:
 
@@ -73,6 +73,8 @@ npx skills remove -y <name>
 ```
 
 Commit the changed `skills-lock.json`. If the skill appears in `CLAUDE.local.md`, update that file too.
+
+Then rerun `/setup-matt-pocock-skills` to regenerate `docs/agents/`, and commit what it writes. Tell it to update the `## Agent skills` block in `CLAUDE.local.md`. Its own rule edits `CLAUDE.md`, which is committed.
 
 ## pstack
 
