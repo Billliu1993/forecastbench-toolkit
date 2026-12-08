@@ -42,59 +42,10 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
-    "pr": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "a66195583d0f9323004cdd4da169f93449071f29023671f3e31a916e740f6861",
-      "skillPath": "skills/engineering/pr/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "research": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "7662666af51f8b1672ed7d88360d4b82656da21bb7b11c49e956eeb3036b85d5",
-      "skillPath": "skills/engineering/research/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "retro": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "b8a9784599cae6ee8fcb214ae02ed857a1b36503ea1bc82bbe9fd8c149a87aaf",
-      "skillPath": "skills/engineering/retro/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
     "setup-matt-pocock-skills": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "0d2b7c2a7568994b4243ed68a3c00e21997fe961907830a8a3a22e6dfa7b1a23",
+      "commit": "b2fb44151ea2afdfc7a15b5928eff495285e2dc4",
+      "computedHash": "753a3b872e236163943fee66ca797cd74cd98539904da1db5e544c8c25a57f07",
       "skillPath": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "to-spec": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "eb934b5eda9523c7853a2741544bd4721ee1bea471f5a04f8397827f67bdbdda",
-      "skillPath": "skills/engineering/to-spec/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "to-tickets": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "47fd8213fdeb06518742443d9acee53deeded22572a88d8528dfca523234503b",
-      "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "triage": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "4342a07c9ebe0696713ec93a883c46e56503a587a34d824fabab5ca61e3bdfbb",
-      "skillPath": "skills/engineering/triage/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "wayfinder": {
-      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
-      "computedHash": "1759f6f809537f973152b04fef4f4391fae0cf488051426af68c247e1a7f3e11",
-      "skillPath": "skills/engineering/wayfinder/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
