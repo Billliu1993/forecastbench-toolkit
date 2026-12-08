@@ -1,4 +1,4 @@
-# Domain docs
+# Domain Docs
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase. This is a single-context repo.
 
@@ -15,9 +15,7 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-organization-slug-in-forecast-set-filenames.md
-│   ├── 0002-use-package-functions-with-an-implicit-current-workspace.md
-│   └── 0003-publish-immutable-github-releases.md
+│   └── NNNN-<decision>.md
 └── src/forecastbench_toolkit/
 ```
 
