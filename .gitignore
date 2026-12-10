@@ -220,10 +220,6 @@ __marimo__/
 # Local scratch notes, specs, and tickets
 .scratch/
 
-# Agent skills: restored from skills-lock.json with `npx skills install`
-.agents/skills/
-.claude/skills/
-
 # Claude Code per-user settings and instructions
 .claude/settings.local.json
 CLAUDE.local.md
