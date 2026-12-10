@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Drive the real fbtk CLI from a wheel built from this checkout, in a scratch
+# Forecast Workspace, and record evidence that outlives cleanup.
+#
+#   fbtk-verify launch [LABEL]                 build, install, create workspace; prints RUN_ID
+#   fbtk-verify doctor RUN_ID                  read-only health check
+#   fbtk-verify run RUN_ID STEP [--offline] -- COMMAND...
+#                                              run COMMAND in the workspace; record evidence
+#   fbtk-verify forecast-set RUN_ID QUESTION_SET VARIANT [--name FILE] [--probability P]
+#                                              write a synthetic Forecast Set to
+#                                              forecast-sets/VARIANT/ in the workspace
+#   fbtk-verify cleanup RUN_ID                 remove the run's venv and workspace; keep evidence
+#
+# Environment:
+#   FBTK_VERIFY_ROOT   where runs live (default: ${TMPDIR:-/tmp}/fbtk-verify)
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
+temporary_root="${TMPDIR:-/tmp}"
+runs_root="${FBTK_VERIFY_ROOT:-${temporary_root%/}/fbtk-verify}"
+runs_root="${runs_root%/}"
+evidence_root="$repo_root/.scratch/verify-fbtk"
+latest_url="https://raw.githubusercontent.com/forecastingresearch/forecastbench-datasets/main/datasets/question_sets/latest-llm.json"
+# A closed local port: urllib honours these variables, so every download fails
+# the way it does with no network, through the toolkit's real code path.
+offline_proxy="http://127.0.0.1:9"
+
+die() { echo "ERROR $*" >&2; exit 2; }
+
+source_fingerprint() {
+  (cd "$repo_root" && { cat pyproject.toml; find src -type f -name '*.py' | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -d' ' -f1)
+}
+
+load_run() {
+  local run_id="${1:-}"
+  [[ -n "$run_id" ]] || die "RUN_ID is required"
+  run_root="$runs_root/$run_id"
+  [[ -f "$run_root/run.env" ]] || die "no run $run_id under $runs_root (launch first, or it was cleaned up)"
+  # shellcheck disable=SC1091
+  source "$run_root/run.env"
+}
+
+cmd_launch() {
+  local label="${1:-run}"
+  [[ "$label" =~ ^[A-Za-z0-9_-]+$ ]] || die "LABEL may use letters, digits, '-' and '_' only"
+  local run_id
+  run_id="$(date +%Y%m%d-%H%M%S)-$label-$$"
+  local run_root="$runs_root/$run_id"
+  local evidence="$evidence_root/$run_id"
+  mkdir -p "$run_root/dist" "$run_root/workspace" "$evidence"
+  # fbtk prints physical paths (Path.cwd()), so record the physical path too.
+  run_root="$(cd "$run_root" && pwd -P)"
+
+  echo "Building the wheel from $repo_root"
+  uv build --wheel --no-build-logs --out-dir "$run_root/dist" "$repo_root" >"$evidence/00-build.log" 2>&1 \
+    || { cat "$evidence/00-build.log" >&2; die "uv build failed; log at $evidence/00-build.log"; }
+  local wheel
+  wheel="$(ls "$run_root"/dist/forecastbench_toolkit-*.whl)"
+
+  uv venv --quiet --python "$(cat "$repo_root/.python-version")" "$run_root/venv" >>"$evidence/00-build.log" 2>&1
+  uv pip install --quiet --python "$run_root/venv/bin/python" --no-index --no-deps "$wheel" >>"$evidence/00-build.log" 2>&1
+
+  local version
+  version="$("$run_root/venv/bin/python" -I -c 'import importlib.metadata as m; print(m.version("forecastbench-toolkit"))')"
+  cat >"$run_root/run.env" <<EOF
+RUN_ID='$run_id'
+RUN_ROOT='$run_root'
+WORKSPACE='$run_root/workspace'
+VENV='$run_root/venv'
+EVIDENCE='$evidence'
+WHEEL='$wheel'
+TOOLKIT_VERSION='$version'
+SOURCE_FINGERPRINT='$(source_fingerprint)'
+EOF
+  {
+    echo "run_id: $run_id"
+    echo "git_head: $(git -C "$repo_root" rev-parse HEAD)"
+    echo "git_dirty_files: $(git -C "$repo_root" status --porcelain -- src pyproject.toml | wc -l | tr -d ' ')"
+    echo "toolkit_version: $version"
+    echo "wheel: $(basename "$wheel")"
+    echo "wheel_sha256: $(shasum -a 256 "$wheel" | cut -d' ' -f1)"
+    echo "source_fingerprint: $(source_fingerprint)"
+    echo "python: $("$run_root/venv/bin/python" -I -c 'import sys; print(sys.version.split()[0])')"
+    echo "workspace: $run_root/workspace"
+  } >"$evidence/00-build.txt"
+
+  echo "RUN_ID=$run_id"
+  echo "WORKSPACE=$run_root/workspace"
+  echo "EVIDENCE=$evidence"
+  echo "READY $run_id"
+}
+
+cmd_doctor() {
+  load_run "${1:-}"
+  local failures=0
+  check() { # check NAME CONDITION-RESULT DETAIL
+    if [[ "$2" == ok ]]; then echo "OK   $1: $3"; else echo "FAIL $1: $3"; failures=$((failures + 1)); fi
+  }
+
+  [[ -x "$VENV/bin/fbtk" ]] && check fbtk ok "$VENV/bin/fbtk" || check fbtk no "$VENV/bin/fbtk is missing"
+
+  local module
+  module="$("$VENV/bin/python" -I -c 'import forecastbench_toolkit as t; print(t.__file__)' 2>&1 || true)"
+  [[ "$(cd "$(dirname "$module")" 2>/dev/null && pwd -P)" == "$(cd "$VENV" && pwd -P)/"* ]] && check installed-package ok "$module" \
+    || check installed-package no "imports $module, not the run's venv"
+
+  local current
+  current="$(source_fingerprint)"
+  [[ "$current" == "$SOURCE_FINGERPRINT" ]] && check build-fresh ok "wheel matches src/ and pyproject.toml (version $TOOLKIT_VERSION)" \
+    || check build-fresh no "src/ or pyproject.toml changed since launch; launch a new run"
+
+  [[ -d "$WORKSPACE" ]] && check workspace ok "$WORKSPACE" || check workspace no "$WORKSPACE is missing"
+  [[ "$WORKSPACE" != "$repo_root"* ]] && check workspace-outside-checkout ok "$repo_root is not the Forecast Workspace" \
+    || check workspace-outside-checkout no "workspace is inside the checkout"
+  [[ ! -e "$repo_root/.forecastbench" ]] && check checkout-clean ok "no .forecastbench/ in the checkout" \
+    || check checkout-clean no "$repo_root/.forecastbench exists; a run wrote outside its workspace"
+
+  [[ -d "$EVIDENCE" ]] && check evidence ok "$EVIDENCE" || check evidence no "$EVIDENCE is missing"
+
+  local pointer
+  pointer="$(curl -sS -m 20 -f "$latest_url" 2>&1 || true)"
+  [[ "$pointer" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-llm\.json$ ]] && check network ok "latest Question Set is $pointer" \
+    || check network no "GitHub latest pointer unreachable or unexpected: $pointer"
+
+  if ((failures)); then echo "DOCTOR FAIL ($failures)"; return 1; fi
+  echo "DOCTOR OK"
+}
+
+cmd_run() {
+  load_run "${1:-}"
+  local step="${2:-}"
+  [[ "$step" =~ ^[A-Za-z0-9_-]+$ ]] || die "STEP is required and may use letters, digits, '-' and '_' only"
+  shift 2
+  local offline=0
+  while [[ $# -gt 0 && "$1" != "--" ]]; do
+    case "$1" in
+      --offline) offline=1 ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
+  [[ "${1:-}" == "--" ]] || die "put the command after --"
+  shift
+  [[ $# -gt 0 ]] || die "no command given"
+
+  local number dir
+  number="$(find "$EVIDENCE" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9]-*' | wc -l | tr -d ' ')"
+  dir="$EVIDENCE/$(printf '%02d' $((number + 1)))-$step"
+  mkdir -p "$dir"
+
+  # env takes every -u option before the first NAME=VALUE.
+  local -a env_args=(-u VIRTUAL_ENV -u PYTHONPATH -u PYTHONHOME)
+  if ((offline)); then env_args+=(-u no_proxy -u NO_PROXY); fi
+  env_args+=(PATH="$VENV/bin:$PATH" PYTHONDONTWRITEBYTECODE=1)
+  if ((offline)); then
+    env_args+=(https_proxy="$offline_proxy" HTTPS_PROXY="$offline_proxy" http_proxy="$offline_proxy" HTTP_PROXY="$offline_proxy")
+  fi
+  {
+    echo "cwd: $WORKSPACE"
+    echo "offline: $offline"
+    printf 'command:'; printf ' %q' "$@"; echo
+  } >"$dir/command.txt"
+
+  local status=0
+  touch "$dir/.started"
+  (cd "$WORKSPACE" && env "${env_args[@]}" "$@") >"$dir/stdout.txt" 2>"$dir/stderr.txt" || status=$?
+  echo "$status" >"$dir/exit-code.txt"
+  snapshot_workspace >"$dir/workspace-after.txt"
+  # Keep only the Validation and Grading Artifacts this step wrote.
+  for kind in validation grading; do
+    [[ -d "$WORKSPACE/.forecastbench/$kind" ]] || continue
+    find "$WORKSPACE/.forecastbench/$kind" -name '*.md' -newer "$dir/.started" | while read -r artifact; do
+      mkdir -p "$dir/$kind"
+      cp -p "$artifact" "$dir/$kind/"
+    done
+  done
+  rm -f "$dir/.started"
+
+  echo "--- $step (exit $status) evidence: $dir"
+  echo "--- stdout"; cat "$dir/stdout.txt"
+  echo "--- stderr"; cat "$dir/stderr.txt"
+  return "$status"
+}
+
+snapshot_workspace() {
+  (cd "$WORKSPACE" && find . -type f ! -name '.*.tmp' | LC_ALL=C sort | while read -r file; do
+    printf '%s  %10s  %s\n' "$(shasum -a 256 "$file" | cut -d' ' -f1)" "$(wc -c <"$file" | tr -d ' ')" "$file"
+  done)
+}
+
+cmd_forecast_set() {
+  load_run "${1:-}"
+  [[ $# -ge 3 ]] || die "usage: forecast-set RUN_ID QUESTION_SET VARIANT [--name FILE] [--probability P]"
+  local question_set="$2"
+  shift 2
+  [[ "$question_set" == /* ]] || question_set="$WORKSPACE/$question_set"
+  local path
+  path="$("$VENV/bin/python" -I "$script_dir/make_forecast_set.py" "$question_set" "$WORKSPACE" "$@")"
+  local copy="$EVIDENCE/${path#"$WORKSPACE"/}"
+  mkdir -p "$(dirname "$copy")"
+  cp -p "$path" "$copy"
+  echo "$path"
+}
+
+cmd_cleanup() {
+  load_run "${1:-}"
+  [[ -n "$RUN_ID" && "$(cd "$RUN_ROOT" && pwd -P)" == "$(cd "$runs_root" && pwd -P)/$RUN_ID" ]] \
+    || die "refusing to remove $RUN_ROOT: it is not a run under $runs_root"
+  snapshot_workspace >"$EVIDENCE/99-workspace-final.txt" 2>/dev/null || true
+  rm -rf "$RUN_ROOT"
+  [[ -d "$EVIDENCE" ]] || die "evidence directory $EVIDENCE is missing after cleanup"
+  echo "REMOVED $RUN_ROOT"
+  echo "EVIDENCE $EVIDENCE"
+}
+
+case "${1:-}" in
+  launch) shift; cmd_launch "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  run) shift; cmd_run "$@" ;;
+  forecast-set) shift; cmd_forecast_set "$@" ;;
+  cleanup) shift; cmd_cleanup "$@" ;;
+  *) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 2 ;;
+esac
