@@ -7,6 +7,7 @@ ForecastBench Toolkit is a Python package and the `fbtk` CLI. It downloads Quest
 - Python version: 3.12 or newer.
 - Use `uv` for environment and dependency management.
 - Run `make test` before you commit: it runs Ruff, the Ruff format check, `ty`, and pytest. `make fix` applies safe Ruff fixes. The `Makefile` has the other targets.
+- The tests stub the network. To verify a change end to end, or before a release, follow `.claude/skills/verify-fbtk/SKILL.md`. It drives the installed `fbtk` against live ForecastBench data.
 
 ## Git and pull requests
 
