@@ -44,6 +44,8 @@ The overall Brier Index applies step 3 to the mean of the Market Question and Da
 
 A resolved row without Question Difficulty counts toward the Brier Score but not toward the Brier Index.
 
+A record in the file can have no Question Difficulty value. Grading leaves such a record out of the row match and out of the file-wide mean, as the leaderboard does.
+
 ## When the Brier Index is unavailable
 
 The Grading Artifact shows the Brier Index as `unavailable`, with a warning that gives the reason, in these cases:

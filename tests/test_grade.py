@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import date
 from pathlib import Path
+from statistics import fmean
 from typing import Any
 
 import pytest
@@ -1166,6 +1168,35 @@ def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
     )
 
 
+def test_a_record_with_no_question_difficulty_counts_as_no_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_difficulty = [
+        record | {"question_fixed_effect": None} if record["id"] == "m1" else record
+        for record in QUESTION_DIFFICULTY
+    ]
+
+    result = _grade(monkeypatch, tmp_path, question_difficulty=question_difficulty)
+
+    market_rescaled = 0.3**2 - 0.20 + fmean([0.30, 0.20])
+    dataset_rescaled = 0.15
+    assert result.market.scored == 2
+    assert result.market.brier_score == pytest.approx(fmean([(0.8 - 1) ** 2, 0.3**2]))
+    assert result.market.with_question_difficulty == 1
+    assert result.market.brier_index == pytest.approx(
+        (1 - math.sqrt(market_rescaled)) * 100
+    )
+    assert result.dataset.brier_index == pytest.approx(
+        (1 - math.sqrt(dataset_rescaled)) * 100
+    )
+    assert result.overall_brier_index == pytest.approx(
+        (1 - math.sqrt(fmean([market_rescaled, dataset_rescaled]))) * 100
+    )
+    assert result.latest_question_difficulty_date == date(2026, 7, 19)
+    assert result.warnings == (IMPUTED_WARNING,)
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [
@@ -1203,6 +1234,15 @@ def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
                 (
                     QUESTION_DIFFICULTY[0] | {"question_fixed_effect": "0.3"},
                     "question_fixed_effect",
+                ),
+                (
+                    QUESTION_DIFFICULTY[0] | {"question_fixed_effect": True},
+                    "question_fixed_effect",
+                ),
+                (
+                    QUESTION_DIFFICULTY[0]
+                    | {"question_fixed_effect": None, "source": None},
+                    "source",
                 ),
                 (
                     {
