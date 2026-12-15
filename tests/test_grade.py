@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import forecastbench_toolkit
-from forecastbench_toolkit import _download, cli
+from forecastbench_toolkit import QuestionType, ScoredForecast, _download, cli
 
 RESOLUTIONS: list[dict[str, Any]] = [
     {
@@ -278,6 +278,63 @@ def test_grades_a_hand_worked_forecast_set(
         "polymarket",
         "yfinance",
     ]
+    assert result.scored_forecasts == (
+        ScoredForecast(
+            question_type=QuestionType.MARKET,
+            source="manifold",
+            id="m1",
+            resolution_date=date(2026, 8, 1),
+            resolved_to=1.0,
+            forecast=0.8,
+            imputed=False,
+            brier_score=(0.8 - 1) ** 2,
+            question_difficulty=0.10,
+        ),
+        ScoredForecast(
+            question_type=QuestionType.MARKET,
+            source="polymarket",
+            id="m2",
+            resolution_date=date(2026, 7, 30),
+            resolved_to=0.0,
+            forecast=0.3,
+            imputed=False,
+            brier_score=0.3**2,
+            question_difficulty=0.20,
+        ),
+        ScoredForecast(
+            question_type=QuestionType.DATASET,
+            source="yfinance",
+            id="DATA",
+            resolution_date=date(2026, 7, 26),
+            resolved_to=1.0,
+            forecast=0.6,
+            imputed=False,
+            brier_score=(0.6 - 1) ** 2,
+            question_difficulty=0.10,
+        ),
+        ScoredForecast(
+            question_type=QuestionType.DATASET,
+            source="yfinance",
+            id="DATA",
+            resolution_date=date(2026, 8, 18),
+            resolved_to=0.0,
+            forecast=0.2,
+            imputed=False,
+            brier_score=0.2**2,
+            question_difficulty=0.05,
+        ),
+        ScoredForecast(
+            question_type=QuestionType.DATASET,
+            source="fred",
+            id="RATE",
+            resolution_date=date(2026, 7, 26),
+            resolved_to=1.0,
+            forecast=0.5,
+            imputed=True,
+            brier_score=0.25,
+            question_difficulty=None,
+        ),
+    )
     assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.UPDATED
     # m3's 2026-09-01 is later, but m3 is unresolved.
     assert result.latest_resolution_date == date(2026, 8, 18)
@@ -526,6 +583,19 @@ def test_an_unusable_forecast_gets_an_imputed_forecast(
     # The Imputed Forecast of 0.5 against a resolution of 1 scores (0.5 - 1)².
     assert result.dataset.imputed == 1
     assert result.dataset.brier_score == pytest.approx(0.25)
+    assert result.scored_forecasts == (
+        ScoredForecast(
+            question_type=QuestionType.DATASET,
+            source="yfinance",
+            id="DATA",
+            resolution_date=date(2026, 7, 26),
+            resolved_to=1.0,
+            forecast=0.5,
+            imputed=True,
+            brier_score=0.25,
+            question_difficulty=0.10,
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -714,6 +784,12 @@ def test_every_usable_market_question_forecast_is_a_row(
     assert (result.market.scored, result.market.unresolved) == (4, 2)
     assert result.market.imputed == 1
     assert result.market.brier_score == pytest.approx(0.29)
+    assert [(row.id, row.forecast, row.imputed) for row in result.scored_forecasts] == [
+        ("m1", 0.9, False),
+        ("m1", 0.1, False),
+        ("m2", 0.3, False),
+        ("m4", 0.5, True),
+    ]
     # m4 has no Question Difficulty. Adjusted: 0.01 - 0.10, 0.81 - 0.10, and
     # 0.09 - 0.20, a mean of 0.17. The file-wide Market Question mean is
     # (0.30 + 0.10 + 0.20) / 3 = 0.20, so rescaled is 0.37.
@@ -726,6 +802,28 @@ def test_every_usable_market_question_forecast_is_a_row(
             "leaves this Forecast Set off the leaderboard"
         ),
     )
+
+
+def test_the_mean_brier_score_of_the_rows_is_the_grade(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    second_m1 = {**FORECASTS[0], "forecast": 0.1}
+
+    result = _grade(monkeypatch, tmp_path, forecasts=[*FORECASTS, second_m1])
+
+    rows = result.scored_forecasts
+    for question_type, grade in (
+        (QuestionType.MARKET, result.market),
+        (QuestionType.DATASET, result.dataset),
+    ):
+        assert fmean(
+            row.brier_score for row in rows if row.question_type is question_type
+        ) == pytest.approx(grade.brier_score)
+    assert {
+        source: fmean(row.brier_score for row in rows if row.source == source)
+        for source in {row.source for row in rows}
+    } == pytest.approx(dict(result.brier_score_by_source))
 
 
 def _market_resolutions(resolved: int, unresolved: int = 0) -> list[dict[str, Any]]:

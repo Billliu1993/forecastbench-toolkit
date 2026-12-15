@@ -67,6 +67,10 @@ _Avoid_: Question fixed effect, difficulty score
 The mean **Brier Score** adjusted for **Question Difficulty**, expressed on ForecastBench's leaderboard scale of 0 to 100, where 100 is perfect and 50 matches always forecasting 0.5. ForecastBench reports it separately for **Market Questions** and **Dataset Questions**, and as an equal-weighted overall value.
 _Avoid_: Grade, accuracy score, difficulty-adjusted Brier score
 
+**Scored Forecast**:
+One resolved outcome in a **Resolution Set**, paired with a **Forecast** or **Imputed Forecast** that **Grading** scored against it, together with its **Brier Score** and **Question Difficulty**.
+_Avoid_: Scored row, graded forecast
+
 **Grading Artifact**:
 A durable, human-readable record of a **Grading**: its **Brier Scores** and **Brier Indexes**, the counts of scored, unresolved, and **Imputed Forecasts**, and how current the **Resolution Set** and **Question Difficulty** it used were.
 _Avoid_: Grade report, score file
