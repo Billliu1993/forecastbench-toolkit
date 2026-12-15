@@ -275,7 +275,7 @@ def test_installed_distribution_has_the_supported_public_surface_and_no_dependen
         ]
     )
 
-    assert verification.stdout == "0.1.1\n"
+    assert verification.stdout == "0.2.0\n"
 
 
 def _write_network_stub(path: Path) -> None:

@@ -6,14 +6,14 @@ The toolkit is an independent project. It is not affiliated with or endorsed by 
 
 ## Install
 
-Install from the public GitHub repository and name an exact release tag, such as `v0.1.1`. A branch or a floating tag does not give a reproducible installation.
+Install from the public GitHub repository and name an exact release tag, such as `v0.2.0`. A branch or a floating tag does not give a reproducible installation.
 
 ### As a project dependency
 
 Add the toolkit to a forecasting repository when the project imports the Python API, or when you want the CLI locked with the project's other dependencies:
 
 ```console
-uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.1'
+uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
 ```
 
 uv records the Git source in `pyproject.toml` and the exact tagged commit in `uv.lock`. Commit both files. Then run imports and the CLI inside the project environment:
@@ -34,7 +34,7 @@ uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
 Install `fbtk` in its own uv-managed environment when you want to run it from any Forecast Workspace without `uv run`:
 
 ```console
-uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.1.1'
+uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
 ```
 
 If the uv tool directory is not on your `PATH`, update your shell configuration once, and then start a new shell:
@@ -65,10 +65,10 @@ To install an exact build from a source checkout, run `make build` in the toolki
 
 ```console
 # From the forecasting repository, for the Python API and the CLI:
-uv add /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.1-py3-none-any.whl
+uv add /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.2.0-py3-none-any.whl
 
 # From any directory, for the CLI only:
-uv tool install --force /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.1.1-py3-none-any.whl
+uv tool install --force /path/to/forecastbench-toolkit/dist/forecastbench_toolkit-0.2.0-py3-none-any.whl
 ```
 
 The CLI examples below use `uv run fbtk`, for a project dependency. After a standalone installation, leave out `uv run`.
