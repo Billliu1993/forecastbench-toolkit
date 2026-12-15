@@ -11,6 +11,7 @@ A participant downloads a round's Question Set into `.forecastbench/datasets/que
 - `qs-bad-date` rejects a date that is not `YYYY-MM-DD`.
 - `qs-missing-round` reports the HTTP 404 for a round that does not exist, and saves nothing.
 - `qs-offline` reports a download failure, and saves nothing.
+- `qs-offline-latest` reports that the `latest-llm.json` pointer could not be downloaded, and saves nothing.
 
 ## How to get to it (user POV)
 
@@ -31,6 +32,7 @@ Preconditions:
 - **Bad date.** Run `$V run <RUN_ID> qs-bad-date -- fbtk download question --date 2026-6-7`. Exit `2`. Stderr ends with `argument --date: date must use YYYY-MM-DD syntax`. `workspace-after.txt` is unchanged.
 - **Missing round.** Pick a date with no round, such as the day after the current round. Run `$V run <RUN_ID> qs-missing-round -- fbtk download question --date <that date>`. Exit `2`. Stderr is `ERROR GitHub returned HTTP 404 while downloading Question Set <date>-llm.json`. No new file.
 - **Offline.** Run `$V run <RUN_ID> qs-offline --offline -- fbtk download question --date 2026-05-24`. Exit `2`. Stderr is `ERROR Could not download Question Set 2026-05-24-llm.json from GitHub`. No new file.
+- **Offline, latest round.** Run `$V run <RUN_ID> qs-offline-latest --offline -- fbtk download question`. Exit `2`. Stderr is `ERROR Could not download the latest Question Set pointer from GitHub`. No new file.
 - **Conflict.** Change the saved copy, then download again. Run `$V run <RUN_ID> qs-tamper -- sh -c 'printf " " >> .forecastbench/datasets/question_sets/2026-06-07-llm.json'`, then `$V run <RUN_ID> qs-conflict -- fbtk download question --date 2026-06-07`. Exit `2`. Stderr starts with `ERROR A Question Set already exists with different content at`. The file's hash in `qs-conflict/workspace-after.txt` equals its hash in `qs-tamper/workspace-after.txt`.
 - **Proof.** Keep the step folders above. Together they show each outcome, its exit code, and the workspace state after it.
 
