@@ -111,7 +111,7 @@ class _ResolutionSet:
 @dataclass(frozen=True, slots=True)
 class _QuestionDifficulty:
     by_forecast: Mapping[_DifficultyKey, float]
-    mean_by_type: Mapping[_QuestionType, float]
+    leaderboard_shift_by_type: Mapping[_QuestionType, float]
     rounds: frozenset[date]
 
     def of(self, outcome: _Outcome, forecast_due_date: date) -> float | None:
@@ -136,7 +136,10 @@ class _Refreshed[T]:
 @dataclass(frozen=True, slots=True)
 class _ScoredForecast:
     outcome: _Outcome
+    forecast: float
+    imputed: bool
     brier_score: float
+    question_difficulty: float | None
 
 
 def grade(path: str | Path) -> GradingResult:
@@ -175,22 +178,14 @@ def grade(path: str | Path) -> GradingResult:
     )
     difficulty = refreshed_difficulty.value
 
-    scored, unresolved, imputed = _score(resolution_set.outcomes, usable_forecasts)
+    scored, unresolved, imputed = _score(
+        resolution_set.outcomes, usable_forecasts, difficulty, forecast_due_date
+    )
     market, market_rescaled = _question_type_grade(
-        _QuestionType.MARKET,
-        scored,
-        unresolved,
-        imputed,
-        difficulty,
-        forecast_due_date,
+        _QuestionType.MARKET, scored, unresolved, imputed, difficulty
     )
     dataset, dataset_rescaled = _question_type_grade(
-        _QuestionType.DATASET,
-        scored,
-        unresolved,
-        imputed,
-        difficulty,
-        forecast_due_date,
+        _QuestionType.DATASET, scored, unresolved, imputed, difficulty
     )
     overall_rescaled = (
         None
@@ -446,7 +441,7 @@ def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
         by_type.setdefault(question_type, []).append(float(difficulty))
     return _QuestionDifficulty(
         by_forecast=MappingProxyType(by_forecast),
-        mean_by_type=MappingProxyType(
+        leaderboard_shift_by_type=MappingProxyType(
             {question_type: fmean(values) for question_type, values in by_type.items()}
         ),
         rounds=frozenset(rounds),
@@ -531,14 +526,16 @@ def _is_probability(value: Any) -> bool:
 def _score(
     outcomes: tuple[_Outcome, ...],
     usable_forecasts: dict[_MatchKey, list[float]],
+    difficulty: _QuestionDifficulty,
+    forecast_due_date: date,
 ) -> tuple[list[_ScoredForecast], Counter[_QuestionType], Counter[_QuestionType]]:
-    """Join each outcome with each of its Forecasts, one row per Forecast."""
     scored: list[_ScoredForecast] = []
     unresolved = Counter[_QuestionType]()
     imputed = Counter[_QuestionType]()
     for outcome in outcomes:
         forecasts = usable_forecasts.get(outcome.key)
-        if forecasts is None:
+        is_imputed = forecasts is None
+        if is_imputed:
             imputed[outcome.question_type] += 1
             forecasts = [_IMPUTED_FORECAST]
         for forecast in forecasts:
@@ -546,7 +543,13 @@ def _score(
                 unresolved[outcome.question_type] += 1
             else:
                 scored.append(
-                    _ScoredForecast(outcome, (forecast - outcome.resolved_to) ** 2)
+                    _ScoredForecast(
+                        outcome,
+                        forecast,
+                        is_imputed,
+                        (forecast - outcome.resolved_to) ** 2,
+                        difficulty.of(outcome, forecast_due_date),
+                    )
                 )
     return scored, unresolved, imputed
 
@@ -557,7 +560,6 @@ def _question_type_grade(
     unresolved: Counter[_QuestionType],
     imputed: Counter[_QuestionType],
     difficulty: _QuestionDifficulty,
-    forecast_due_date: date,
 ) -> tuple[QuestionTypeGrade, float | None]:
     """Grade one question type, and return its rescaled score for the overall."""
     forecasts = [
@@ -566,15 +568,14 @@ def _question_type_grade(
         if forecast.outcome.question_type is question_type
     ]
     adjusted = [
-        forecast.brier_score - question_difficulty
+        forecast.brier_score - forecast.question_difficulty
         for forecast in forecasts
-        if (question_difficulty := difficulty.of(forecast.outcome, forecast_due_date))
-        is not None
+        if forecast.question_difficulty is not None
     ]
-    # Adding the file-wide mean Question Difficulty is the leaderboard's shift
-    # that puts always forecasting 0.5 at a rescaled score of 0.25.
     rescaled = (
-        fmean(adjusted) + difficulty.mean_by_type[question_type] if adjusted else None
+        fmean(adjusted) + difficulty.leaderboard_shift_by_type[question_type]
+        if adjusted
+        else None
     )
     grade = QuestionTypeGrade(
         scored=len(forecasts),
