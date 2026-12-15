@@ -34,6 +34,7 @@ git grep -nF '0.1.0'
 Step 2 already changed `pyproject.toml` and `uv.lock`, so they no longer match. Update the hits that name the supported release:
 
 - The install commands and wheel file names in `README.md`.
+- The two "To upgrade" examples in `README.md`. Set them to the version after the new one, so they show an upgrade.
 - The version expectations in `tests/`.
 
 Keep the other hits. The sentences about the first release, `v0.1.0`, in `docs/releasing.md` describe history. The other commands and checks in `docs/releasing.md`, and the usage message in `Makefile`, use `0.1.0` as an example version.

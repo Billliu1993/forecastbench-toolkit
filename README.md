@@ -23,10 +23,10 @@ uv run python -c 'import forecastbench_toolkit'
 uv run fbtk --help
 ```
 
-To upgrade, run `uv add` again with the next published tag. For example, after `v0.2.0` exists:
+To upgrade, run `uv add` again with the next published tag. For example, after `v0.3.0` exists:
 
 ```console
-uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
+uv add 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.3.0'
 ```
 
 ### As a standalone CLI tool
@@ -51,10 +51,10 @@ fbtk --help
 
 This installation gives you the CLI only. It does not make `forecastbench_toolkit` importable in another Python project. For Python imports, install the toolkit as a project dependency.
 
-To upgrade, reinstall from the next published tag. For example, after `v0.2.0` exists:
+To upgrade, reinstall from the next published tag. For example, after `v0.3.0` exists:
 
 ```console
-uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.2.0'
+uv tool install 'git+https://github.com/Billliu1993/forecastbench-toolkit.git@v0.3.0'
 ```
 
 Each supported version stays available through its own `vX.Y.Z` tag. GitHub can label a release "Latest", but that label is not a Git ref, so you cannot install from it.
