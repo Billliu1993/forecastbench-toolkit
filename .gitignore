@@ -223,3 +223,6 @@ __marimo__/
 # Claude Code per-user settings and instructions
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Claude Code agent worktrees
+.claude/worktrees/
