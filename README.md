@@ -245,20 +245,31 @@ For the rules that Grading uses to match and score Forecasts and to compute the 
 
 ### Refresh and offline use
 
-Each run downloads two files from `forecastingresearch/forecastbench-datasets` on GitHub, and refreshes the copies in the Forecast Workspace:
+By default, each run downloads two files from `forecastingresearch/forecastbench-datasets` on GitHub, and refreshes the copies in the Forecast Workspace:
 
 - The round's Resolution Set, under `.forecastbench/datasets/resolution_sets/`.
 - The Question Difficulty file, under `.forecastbench/datasets/question_fixed_effects/`.
 
-Grading checks each download and records one of three refresh states for each file:
+Grading records one of four refresh states for each file:
 
 | Refresh state | Meaning |
 | --- | --- |
 | `UPDATED` | The download differs from the copy in the Forecast Workspace, or there was no copy. Grading replaced the copy. |
 | `UNCHANGED` | The download matches the copy. Grading left the copy as it was. |
 | `KEPT_EXISTING` | The download or its check failed. Grading used the copy already in the Forecast Workspace, which may be out of date, and added a warning that gives the reason. |
+| `SKIPPED` | You asked Grading to skip the refresh. Grading made no download, used the copy already in the Forecast Workspace, and added no warning. |
 
-To grade offline, first grade once while you are online, so that the Forecast Workspace has both files. If a refresh fails and the Forecast Workspace has no copy of that file, Grading stops with an error.
+To skip the refresh, add `--no-refresh`:
+
+```console
+uv run fbtk grade --no-refresh 2024-03-15.example_org.1.json
+```
+
+In Python, call `grade("2024-03-15.example_org.1.json", refresh=False)`. Grading checks each saved copy as it checks a download. If a copy is missing or fails the check, Grading stops with an error that names the file.
+
+Skip the refresh when you compare Forecast Sets that you grade on different days. ForecastBench re-estimates Question Difficulty every night, and the Resolution Set changes as questions resolve. So a grade from today can use different data from a grade made yesterday. The saved copies may be out of date. The **Latest Resolution Date** and the **Latest Question Difficulty Round** in the Grading Artifact show how current they are.
+
+To grade offline, first grade once while you are online, so that the Forecast Workspace has both files. Then grade with `--no-refresh`. Without the flag, Grading tries each download. When a download fails, Grading uses the saved copy and reports `KEPT_EXISTING`. If a refresh fails and the Forecast Workspace has no copy of that file, Grading stops with an error.
 
 ## 7. Read the Grading Artifact
 
@@ -306,7 +317,8 @@ When you grade the same Forecast Set again, Grading replaces its Grading Artifac
 - **Missing Question Set.** Read the Question Set filename in the `FAIL` artifact. Download that round with `uv run fbtk download question --date YYYY-MM-DD`, and then run Submission Preflight again.
 - **Conflicting saved Question Set.** When a saved Question Set differs from the content on GitHub, the toolkit keeps the saved file and reports an error. There is no option to overwrite it. Compare the two files, decide which content is right, and then move or remove the wrong copy yourself.
 - **Failed Resolution Set download.** The saved copy stays as it was. Fix the network access, wait for ForecastBench to publish the file, or fix the workspace permissions. Then run the command again. A successful download replaces the saved copy, and the toolkit keeps no backup.
-- **Failed Grading refresh.** Grading uses the copy already in the Forecast Workspace and reports `KEPT_EXISTING`. Read the warning in the Grading Artifact, fix the network access, and grade again for current numbers.
+- **Failed Grading refresh.** Grading uses the copy already in the Forecast Workspace and reports `KEPT_EXISTING`. Read the warning in the Grading Artifact, fix the network access, and grade again for current numbers. To grade with the saved copies on purpose, use `fbtk grade --no-refresh` or `grade(path, refresh=False)`.
+- **Missing or unusable copy when you skip the refresh.** Grading stops with an error that names the file. Grade once without `--no-refresh`, or with `refresh=True` in Python, to download both files. Then grade with `--no-refresh` again.
 - **Submission findings.** Read the Errors and Warnings sections of the Validation Artifact. Fix the Forecast Set in your forecasting workflow, and then run Submission Preflight again. The toolkit never fixes or rewrites the Forecast Set.
 - **Operational error.** Check that the current directory is the Forecast Workspace you meant, and that the toolkit can read your files and write `.forecastbench/`. For a download or a grade, also check the network access and whether ForecastBench has published the file. Exit code `2` is not a submission finding.
 
