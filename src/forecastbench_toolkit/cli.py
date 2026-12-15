@@ -19,7 +19,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             print(result.status, result.artifact_path)
             return 1 if result.status is toolkit.ValidationStatus.FAIL else 0
         elif options.command == "grade":
-            graded = toolkit.grade(options.forecast_set)
+            graded = toolkit.grade(options.forecast_set, refresh=options.refresh)
             print("GRADED", graded.artifact_path)
             return 0
         elif options.artifact == "resolution":
@@ -51,6 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate")
     validate.add_argument("forecast_set", type=Path)
     grade = commands.add_parser("grade")
+    grade.add_argument("--no-refresh", dest="refresh", action="store_false")
     grade.add_argument("forecast_set", type=Path)
     return parser
 

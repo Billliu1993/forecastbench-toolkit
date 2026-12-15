@@ -1004,11 +1004,19 @@ def _grade_with_source(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     source: FakeSource,
+    *,
+    refresh: bool = True,
 ) -> forecastbench_toolkit.GradingResult:
     forecast_set_path = _write_forecast_set(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(_download, "_source", source)
-    return forecastbench_toolkit.grade(forecast_set_path)
+    return forecastbench_toolkit.grade(forecast_set_path, refresh=refresh)
+
+
+def _other(copy: WorkspaceCopy) -> WorkspaceCopy:
+    if copy is RESOLUTION_SET_COPY:
+        return QUESTION_DIFFICULTY_COPY
+    return RESOLUTION_SET_COPY
 
 
 def _refresh_status(
@@ -1156,6 +1164,90 @@ def test_a_failed_refresh_with_an_unusable_copy_raises(
 
     with pytest.raises(forecastbench_toolkit.ToolkitError, match="is not usable"):
         _grade_with_source(monkeypatch, tmp_path, source)
+
+
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
+def test_grading_without_a_refresh_uses_the_saved_copies(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    copy: WorkspaceCopy,
+) -> None:
+    path = _write_copy(tmp_path, copy, copy.older_content)
+    other = _other(copy)
+    other_path = _write_copy(tmp_path, other, other.published_content)
+    source = FakeSource()
+
+    result = _grade_with_source(monkeypatch, tmp_path, source, refresh=False)
+
+    assert source.requests == []
+    assert result.resolution_set_refresh is forecastbench_toolkit.RefreshStatus.SKIPPED
+    assert (
+        result.question_difficulty_refresh
+        is forecastbench_toolkit.RefreshStatus.SKIPPED
+    )
+    assert path.read_bytes() == copy.older_content
+    assert other_path.read_bytes() == other.published_content
+    assert (
+        result.market.scored,
+        result.dataset.scored,
+        result.market.with_question_difficulty,
+    ) == copy.older_grade
+    artifact = result.artifact_path.read_text(encoding="utf-8")
+    for label in ("Resolution Set", "Question Difficulty"):
+        assert (
+            f"- {label} Refresh: SKIPPED. Grading did not refresh this copy\n"
+        ) in artifact
+    assert "Could not refresh" not in artifact
+
+
+@pytest.mark.parametrize("copy", WORKSPACE_COPIES)
+def test_grading_without_a_refresh_and_no_copy_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    copy: WorkspaceCopy,
+) -> None:
+    other = _other(copy)
+    _write_copy(tmp_path, other, other.published_content)
+    source = FakeSource()
+
+    with pytest.raises(
+        forecastbench_toolkit.ToolkitError,
+        match=f"no copy of {copy.description} .*Grade once with a refresh",
+    ):
+        _grade_with_source(monkeypatch, tmp_path, source, refresh=False)
+
+    assert source.requests == []
+    assert not (tmp_path / copy.path).exists()
+    assert not (tmp_path / ".forecastbench" / "grading").exists()
+
+
+@pytest.mark.parametrize(
+    ("copy", "unusable"),
+    [
+        pytest.param(copy, unusable, id=f"{copy.name}-{number}")
+        for copy in (RESOLUTION_SET_COPY, QUESTION_DIFFICULTY_COPY)
+        for number, unusable in enumerate(copy.failures)
+        if isinstance(unusable, bytes)
+    ],
+)
+def test_grading_without_a_refresh_and_an_unusable_copy_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    copy: WorkspaceCopy,
+    unusable: bytes,
+) -> None:
+    path = _write_copy(tmp_path, copy, unusable)
+    other = _other(copy)
+    _write_copy(tmp_path, other, other.published_content)
+    source = FakeSource()
+
+    with pytest.raises(forecastbench_toolkit.ToolkitError) as raised:
+        _grade_with_source(monkeypatch, tmp_path, source, refresh=False)
+
+    assert str(path) in str(raised.value)
+    assert source.requests == []
+    assert path.read_bytes() == unusable
+    assert not (tmp_path / ".forecastbench" / "grading").exists()
 
 
 def test_a_forecast_set_of_all_0_5_gets_a_brier_index_of_exactly_50(

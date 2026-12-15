@@ -31,6 +31,7 @@ class RefreshStatus(StrEnum):
     UNCHANGED = "UNCHANGED"
     UPDATED = "UPDATED"
     KEPT_EXISTING = "KEPT_EXISTING"
+    SKIPPED = "SKIPPED"
 
 
 class QuestionType(StrEnum):
@@ -147,7 +148,7 @@ class _Refreshed[T]:
     warnings: tuple[str, ...]
 
 
-def grade(path: str | Path) -> GradingResult:
+def grade(path: str | Path, *, refresh: bool = True) -> GradingResult:
     """Grade a submitted Forecast Set in the current Forecast Workspace."""
     try:
         workspace = Path.cwd()
@@ -167,6 +168,7 @@ def grade(path: str | Path) -> GradingResult:
     refreshed_resolution_set = _refresh(
         workspace / _download._RESOLUTION_SET_STORE / canonical_name,
         "the Resolution Set",
+        refresh=refresh,
         download=lambda: _download._source.download_resolution_set(canonical_name),
         parse=lambda content: _parse_resolution_set(content, forecast_due_date),
     )
@@ -178,6 +180,7 @@ def grade(path: str | Path) -> GradingResult:
     refreshed_difficulty = _refresh(
         workspace / _download._QUESTION_DIFFICULTY_PATH,
         "the Question Difficulty file",
+        refresh=refresh,
         download=lambda: _download._source.download_question_difficulty(),
         parse=_parse_question_difficulty,
     )
@@ -247,16 +250,30 @@ def _refresh[T](
     path: Path,
     description: str,
     *,
+    refresh: bool,
     download: Callable[[], bytes],
     parse: Callable[[bytes], T],
 ) -> _Refreshed[T]:
-    """Download a workspace copy again, or fall back to the copy already there."""
     try:
         existing = path.read_bytes()
     except FileNotFoundError:
         existing = None
     except OSError as error:
         raise ToolkitError(f"Could not read {description} at {path}") from error
+
+    if not refresh:
+        if existing is None:
+            raise ToolkitError(
+                f"The Forecast Workspace has no copy of {description} at {path}. "
+                "Grade once with a refresh to download it"
+            )
+        try:
+            value = parse(existing)
+        except ToolkitError as error:
+            raise ToolkitError(
+                f"The copy of {description} at {path} is not usable: {error}"
+            ) from error
+        return _Refreshed(value, path, RefreshStatus.SKIPPED, ())
 
     try:
         content = download()
@@ -753,6 +770,8 @@ def _render_brier_index(value: float | None) -> str:
 def _render_refresh(status: RefreshStatus) -> str:
     if status is RefreshStatus.KEPT_EXISTING:
         return f"{status}. The refresh failed, so this copy may be out of date"
+    if status is RefreshStatus.SKIPPED:
+        return f"{status}. Grading did not refresh this copy"
     return status
 
 
