@@ -247,25 +247,30 @@ def _grading_result(artifact_path: Path) -> forecastbench_toolkit.GradingResult:
     )
 
 
+@pytest.mark.parametrize(("flags", "refresh"), [([], True), (["--no-refresh"], False)])
 def test_grade_prints_graded_and_artifact_path_even_with_warnings(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
+    flags: list[str],
+    refresh: bool,
 ) -> None:
     forecast_set_path = tmp_path / "2026-07-19.acme_inc.1.json"
     artifact_path = tmp_path / "2026-07-19.acme_inc.1.grading.md"
-    graded_paths: list[str | Path] = []
+    graded: list[tuple[str | Path, bool]] = []
 
-    def grade(path: str | Path) -> forecastbench_toolkit.GradingResult:
-        graded_paths.append(path)
+    def grade(
+        path: str | Path, *, refresh: bool
+    ) -> forecastbench_toolkit.GradingResult:
+        graded.append((path, refresh))
         return _grading_result(artifact_path)
 
     monkeypatch.setattr(forecastbench_toolkit, "grade", grade)
 
-    exit_code = cli.main(["grade", str(forecast_set_path)])
+    exit_code = cli.main(["grade", *flags, str(forecast_set_path)])
 
     assert exit_code == 0
-    assert graded_paths == [forecast_set_path]
+    assert graded == [(forecast_set_path, refresh)]
     assert capsys.readouterr().out == f"GRADED {artifact_path}\n"
 
 
@@ -273,7 +278,9 @@ def test_grade_reports_operational_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def fail_grade(path: str | Path) -> forecastbench_toolkit.GradingResult:
+    def fail_grade(
+        path: str | Path, *, refresh: bool
+    ) -> forecastbench_toolkit.GradingResult:
         raise forecastbench_toolkit.ToolkitError("GitHub is unavailable")
 
     monkeypatch.setattr(forecastbench_toolkit, "grade", fail_grade)

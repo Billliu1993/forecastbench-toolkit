@@ -2,7 +2,7 @@
 
 Grading reports the Brier Index that the ForecastBench tournament leaderboard would report for a Forecast Set. The toolkit takes Question Difficulty from the file ForecastBench publishes nightly at `forecastbench-datasets/datasets/question_fixed_effects/question_fixed_effects.tournament_leaderboard.json`. It does not estimate Question Difficulty itself. ForecastBench fits a two-way fixed-effects model with pyfixest on the forecasts of all its own models. The toolkit does not have those forecasts, and it has no runtime dependency outside the Python standard library. The published file already holds the leaderboard's estimates.
 
-Grading subtracts each forecast's Question Difficulty from its Brier Score. The leaderboard then rescales scores so that a forecaster who always forecasts 0.5 gets a Brier Index of 50. That rescaling adds the mean Question Difficulty of every question in the file, across all rounds. So Grading needs the whole file and refreshes it before each run.
+Grading subtracts each forecast's Question Difficulty from its Brier Score. The leaderboard then rescales scores so that a forecaster who always forecasts 0.5 gets a Brier Index of 50. That rescaling adds the mean Question Difficulty of every question in the file, across all rounds. So Grading needs the whole file, and by default it refreshes the file before each run. [ADR 0005](0005-let-grading-skip-the-refresh.md) explains why a caller can skip that refresh.
 
 ## Consequences
 
