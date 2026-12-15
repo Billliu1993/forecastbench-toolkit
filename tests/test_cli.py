@@ -243,6 +243,7 @@ def _grading_result(artifact_path: Path) -> forecastbench_toolkit.GradingResult:
         question_difficulty_refresh=forecastbench_toolkit.RefreshStatus.UPDATED,
         latest_question_difficulty_date=None,
         warnings=("Imputed Forecasts exceed ForecastBench's 5% limit",),
+        scored_forecasts=(),
     )
 
 
