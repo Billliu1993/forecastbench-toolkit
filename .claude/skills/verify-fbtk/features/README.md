@@ -41,5 +41,5 @@ Keep implementation details out of the map: name only commands, files, outcomes,
 - [Download a Question Set](./download-question-set.md): latest and dated downloads, `ALREADY_PRESENT`, conflicts, bad dates, missing rounds, and network failure.
 - [Download a Resolution Set](./download-resolution-set.md): the required date, replacement on every download, missing rounds, and a failed download that keeps the saved copy.
 - [Submission Preflight](./submission-preflight.md): `PASS`, `PASS_WITH_WARNINGS`, and each `FAIL` kind, the Validation Artifact, and input files left unchanged.
-- [Grading](./grading.md): the Grading Artifact, refresh states including `KEPT_EXISTING`, Imputed Forecasts, and offline Grading with no saved data.
-- [Python API](./python-api.md): the same four functions through `import forecastbench_toolkit`, and `ToolkitError` for operational errors.
+- [Grading](./grading.md): the Grading Artifact, refresh states including `KEPT_EXISTING` and `SKIPPED`, Imputed Forecasts, `--no-refresh`, and offline Grading with no saved data.
+- [Python API](./python-api.md): the same four functions through `import forecastbench_toolkit`, Scored Forecasts and `refresh=False` from `grade`, and `ToolkitError` for operational errors.

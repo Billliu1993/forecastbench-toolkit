@@ -7,7 +7,7 @@ A participant who adds the toolkit as a project dependency imports `forecastbenc
 - `py-surface` exposes exactly the public names that the README lists, and the installed wheel has no dependencies.
 - `py-download` returns `QuestionSetDownload` and `ResolutionSetDownload` with a `DownloadStatus` and a path.
 - `py-validate` returns `ValidationResult` with a `ValidationStatus` and the artifact path.
-- `py-grade` returns `GradingResult` with per-type `QuestionTypeGrade` values, the overall Brier Index, and the refresh states.
+- `py-grade` returns `GradingResult` with per-type `QuestionTypeGrade` values, the overall Brier Index, the refresh states, and one `ScoredForecast` per scored row in `scored_forecasts`. With `refresh=False`, both refresh states are `SKIPPED`.
 - `py-error` raises `ToolkitError` where the CLI exits `2`.
 
 ## How to get to it (user POV)
@@ -18,9 +18,9 @@ A participant who adds the toolkit as a project dependency imports `forecastbenc
 
 Preconditions:
 
-- A run with `DOCTOR OK`, the graded round's Question Set downloaded, and the `missing-one` and `complete` variants generated.
+- A run with `DOCTOR OK`, the graded round's Question Set downloaded, the `complete` variant generated, and the `missing-one` variant generated with `--probability 0.3`.
 
-- **Public surface.** Run `$V run <RUN_ID> py-surface -- python -I -c 'import importlib.metadata as m, forecastbench_toolkit as t; print(t.__all__); print(m.distribution("forecastbench-toolkit").requires)'`. Exit `0`. The list matches the README's "public Python interface" names, and the second line is `None`.
+- **Public surface.** Run `$V run <RUN_ID> py-surface -- python -I -c 'import importlib.metadata as m, forecastbench_toolkit as t; print(t.__all__); print(m.distribution("forecastbench-toolkit").requires)'`. Exit `0`. The list matches the README's "public Python interface" names, `QuestionType` and `ScoredForecast` included, and the second line is `None`.
 - **All four functions.** Run the block below. The `if True:` line lets the indented body run as written.
 
   ```bash
@@ -37,6 +37,24 @@ Preconditions:
   ```
 
   Exit `0`. Stdout shows `ALREADY_PRESENT 2026-06-07-llm.json`, `DOWNLOADED 2026-06-07_resolution_set.json`, `PASS_WITH_WARNINGS 2026-06-07.example_org.1.validation.md`, `0.25 0.25 True`, and two refresh states. The step folder holds the Validation and Grading Artifacts.
+- **Scored Forecasts without a refresh.** After `py-functions`, run:
+
+  ```bash
+  $V run <RUN_ID> py-grade --offline -- python -I -c 'if True:
+      from math import isclose
+      from statistics import fmean
+      import forecastbench_toolkit as t
+      g = t.grade("forecast-sets/missing-one/2026-06-07.example_org.1.json", refresh=False)
+      print(g.resolution_set_refresh, g.question_difficulty_refresh)
+      for kind, grade in ((t.QuestionType.MARKET, g.market), (t.QuestionType.DATASET, g.dataset)):
+          rows = [r for r in g.scored_forecasts if r.question_type is kind]
+          mean = fmean(r.brier_score for r in rows)
+          recomputed = all(isclose(r.brier_score, (r.forecast - r.resolved_to) ** 2) for r in rows)
+          print(kind, len(rows) == grade.scored, isclose(mean, grade.brier_score), recomputed, f"{mean:.4f}", sum(r.imputed for r in rows))
+  '
+  ```
+
+  Exit `0`. The first line is `SKIPPED SKIPPED`. Each question type's line prints its name, `True True True`, the row mean, and the count of imputed rows. In the step's Grading Artifact Scores table, the row mean equals that question type's Brier Score, and the count equals its Imputed column: `0` for Market Questions and `1` for Dataset Questions. Both means differ from `0.2500`. The artifact's refresh lines read `SKIPPED. Grading did not refresh this copy`.
 - **Operational error.** Run:
 
   ```bash
@@ -57,4 +75,5 @@ Preconditions:
 
 - Run Python with `-I`, so the checkout's `src/` can never shadow the installed package. Doctor's `installed-package` line confirms which copy is imported.
 - The functions use the process's working directory as the Forecast Workspace. `$V run` sets it. A `python` started elsewhere writes `.forecastbench/` there.
+- Constant-0.5 Forecasts score `0.25` on every row, so a row mean of `0.25` cannot catch a wrong set of rows. `py-grade` grades the `missing-one` variant at `0.3`, which mixes Forecasts with an Imputed Forecast and gives per-row Brier Scores that depend on each outcome.
 - `validate` returns `FAIL` for a missing Forecast Set rather than raising. Only operational errors raise `ToolkitError`.
