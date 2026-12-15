@@ -5,10 +5,10 @@ A participant who adds the toolkit as a project dependency imports `forecastbenc
 ## Sub-features
 
 - `py-surface` exposes exactly the public names that the README lists, and the installed wheel has no dependencies.
-- `py-download` returns `QuestionSetDownload` and `ResolutionSetDownload` with a `DownloadStatus` and a path.
+- `py-download` returns `QuestionSetDownload` and `ResolutionSetDownload` with a `DownloadStatus` and a path. `download_question_set()` with no date downloads the current round.
 - `py-validate` returns `ValidationResult` with a `ValidationStatus` and the artifact path.
 - `py-grade` returns `GradingResult` with per-type `QuestionTypeGrade` values, the overall Brier Index, the refresh states, and one `ScoredForecast` per scored row in `scored_forecasts`. With `refresh=False`, both refresh states are `SKIPPED`.
-- `py-error` raises `ToolkitError` where the CLI exits `2`.
+- `py-error` raises `ToolkitError` where the CLI exits `2`, including `grade(path, refresh=False)` with no saved copy.
 
 ## How to get to it (user POV)
 
@@ -36,7 +36,7 @@ Preconditions:
   '
   ```
 
-  Exit `0`. Stdout shows `ALREADY_PRESENT 2026-06-07-llm.json`, `DOWNLOADED 2026-06-07_resolution_set.json`, `PASS_WITH_WARNINGS 2026-06-07.example_org.1.validation.md`, `0.25 0.25 True`, and two refresh states. The step folder holds the Validation and Grading Artifacts.
+  Exit `0`. Stdout shows `ALREADY_PRESENT 2026-06-07-llm.json`, `DOWNLOADED 2026-06-07_resolution_set.json`, `PASS_WITH_WARNINGS 2026-06-07.example_org.1.validation.md`, `0.25 0.25 True`, and `UNCHANGED UPDATED`: the Resolution Set was downloaded a line earlier, and no Question Difficulty file was saved yet. The step folder holds the Validation and Grading Artifacts.
 - **Scored Forecasts without a refresh.** After `py-functions`, run:
 
   ```bash
@@ -54,7 +54,7 @@ Preconditions:
   '
   ```
 
-  Exit `0`. The first line is `SKIPPED SKIPPED`. Each question type's line prints its name, `True True True`, the row mean, and the count of imputed rows. In the step's Grading Artifact Scores table, the row mean equals that question type's Brier Score, and the count equals its Imputed column: `0` for Market Questions and `1` for Dataset Questions. Both means differ from `0.2500`. The artifact's refresh lines read `SKIPPED. Grading did not refresh this copy`.
+  Exit `0`. The first line is `SKIPPED SKIPPED`. Each question type's line prints its value (`Market Questions` or `Dataset Questions`), `True True True`, the row mean, and the count of imputed rows. In the step's Grading Artifact Scores table, the row mean equals that question type's Brier Score, and the count equals its Imputed column: `0` for Market Questions and `1` for Dataset Questions. Both means differ from `0.2500`. The artifact's refresh lines read `SKIPPED. Grading did not refresh this copy`.
 - **Operational error.** Run:
 
   ```bash
@@ -69,6 +69,20 @@ Preconditions:
   ```
 
   Exit `0`. Stdout is `ToolkitError: GitHub returned HTTP 404 while downloading Resolution Set 2026-12-07_resolution_set.json`.
+- **Latest round.** Run `$V run <RUN_ID> py-latest -- python -I -c 'import forecastbench_toolkit as t; q = t.download_question_set(); print(q.status, q.path.name)'`. Exit `0`. Stdout is `DOWNLOADED <current round>-llm.json`, the round doctor names.
+- **No saved copy.** Run this block:
+
+  ```bash
+  $V run <RUN_ID> py-no-copy --offline -- sh -c 'mkdir -p empty-py && cd empty-py && python -I -c "if True:
+      import forecastbench_toolkit as t
+      try:
+          t.grade(\"../forecast-sets/complete/2026-06-07.example_org.1.json\", refresh=False)
+      except t.ToolkitError as error:
+          print(\"ToolkitError:\", error)
+  "'
+  ```
+
+  Exit `0`. Stdout starts with `ToolkitError: The Forecast Workspace has no copy of the Resolution Set at` and ends with `Grade once with a refresh to download it`. `workspace-after.txt` lists no file under `empty-py/`.
 - **Proof.** The step folders hold the printed values and the artifacts that the calls wrote.
 
 ## Gotchas

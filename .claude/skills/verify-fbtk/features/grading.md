@@ -14,6 +14,8 @@ A participant grades a submitted Forecast Set once its round's questions resolve
 - `gr-offline-no-copy` stops with exit `2` when a refresh fails and no copy is saved.
 - `gr-no-refresh` reports `SKIPPED` for both files with no refresh warning, and grades from the saved copies.
 - `gr-no-refresh-no-copy` stops with exit `2`, names the missing file, and makes no download when `--no-refresh` finds no saved copy.
+- `gr-no-refresh-unusable` stops with exit `2`, names the saved copy, and says why it is not usable, when `--no-refresh` finds a copy that fails its check.
+- `gr-bad-forecast-set` stops with exit `2` for a Forecast Set that is not readable JSON.
 - `gr-no-question-set` grades without the Question Set and without a passing Submission Preflight.
 
 ## How to get to it (user POV)
@@ -27,7 +29,7 @@ A participant grades a submitted Forecast Set once its round's questions resolve
 Preconditions:
 
 - A run with `DOCTOR OK`.
-- The graded round's Question Set is downloaded, and `$V forecast-set` has written the `complete` and `half` variants. Grading itself does not need the Question Set: the generator does.
+- The graded round's Question Set is downloaded, and `$V forecast-set` has written the `complete`, `half`, and `malformed` variants. Grading itself does not need the Question Set: the generator does.
 - No Resolution Set or Question Difficulty file is saved yet, so the first Grading shows `UPDATED` for both.
 
 - **First Grading.** Run `$V run <RUN_ID> gr-first -- fbtk grade forecast-sets/complete/2026-06-07.example_org.1.json`. Exit `0`. Stdout is `GRADED <workspace>/.forecastbench/grading/2026-06-07.example_org.1.grading.md`. The artifact shows `Resolution Set Refresh: UPDATED` and `Question Difficulty Refresh: UPDATED`. `workspace-after.txt` lists the new Resolution Set and `question_fixed_effects.tournament_leaderboard.json`.
@@ -38,7 +40,9 @@ Preconditions:
 - **Imputed Forecasts.** Run `$V run <RUN_ID> gr-half -- fbtk grade forecast-sets/half/2026-06-07.example_org.1.json`. Exit `0`. `Imputed` is above `0` for both question types, and Warnings include `Imputed Forecasts are above ForecastBench's 5% limit` with the shares.
 - **Offline with no saved copy.** Grade from an empty Forecast Workspace. Run `$V run <RUN_ID> gr-offline-empty --offline -- sh -c 'mkdir -p empty-workspace && cd empty-workspace && fbtk grade ../forecast-sets/complete/2026-06-07.example_org.1.json'`. Exit `2`. Stderr starts with `ERROR Could not refresh the Resolution Set, and the Forecast Workspace has no copy of it`. `empty-workspace/` holds no `.forecastbench/grading/`.
 - **Skip the refresh with no saved copy.** Run `$V run <RUN_ID> gr-no-refresh-empty --offline -- sh -c 'mkdir -p empty-no-refresh && cd empty-no-refresh && fbtk grade --no-refresh ../forecast-sets/complete/2026-06-07.example_org.1.json'`. Exit `2`. Stderr is one line, `ERROR The Forecast Workspace has no copy of the Resolution Set at <workspace>/empty-no-refresh/.forecastbench/datasets/resolution_sets/2026-06-07_resolution_set.json. Grade once with a refresh to download it`. `workspace-after.txt` lists no file under `empty-no-refresh/`, so Grading wrote no Grading Artifact and saved no download.
-- **Without the Question Set.** In a new run, generate the `complete` variant, then remove the Question Set with a `sh -c 'rm .forecastbench/datasets/question_sets/2026-06-07-llm.json'` step, and grade it. Exit `0`, `GRADED`.
+- **Skip the refresh with an unusable copy.** Run `$V run <RUN_ID> gr-no-refresh-unusable --offline -- sh -c 'mkdir -p unusable/.forecastbench/datasets/resolution_sets && echo "[]" > unusable/.forecastbench/datasets/resolution_sets/2026-06-07_resolution_set.json && cd unusable && fbtk grade --no-refresh ../forecast-sets/complete/2026-06-07.example_org.1.json'`. Exit `2`. Stderr is one line that starts with `ERROR The copy of the Resolution Set at <workspace>/unusable/.forecastbench/datasets/resolution_sets/2026-06-07_resolution_set.json is not usable:`. `workspace-after.txt` lists no `unusable/.forecastbench/grading/`.
+- **Unreadable Forecast Set.** Run `$V run <RUN_ID> gr-bad-forecast-set -- fbtk grade forecast-sets/malformed/2026-06-07.example_org.1.json`. Exit `2`. Stderr is `ERROR The Forecast Set is not readable JSON`.
+- **Without the Question Set.** Run this last: it removes the Question Set. Run `$V run <RUN_ID> gr-no-question-set -- sh -c 'rm .forecastbench/datasets/question_sets/2026-06-07-llm.json && fbtk grade forecast-sets/complete/2026-06-07.example_org.1.json'`. Exit `0`, `GRADED`.
 - **Proof.** The `gr-*` step folders hold each artifact and the workspace listings that show the downloaded data.
 
 ## Gotchas
