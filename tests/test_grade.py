@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import date
 from pathlib import Path
+from statistics import fmean
 from typing import Any
 
 import pytest
@@ -1177,18 +1179,20 @@ def test_a_record_with_no_question_difficulty_counts_as_no_record(
 
     result = _grade(monkeypatch, tmp_path, question_difficulty=question_difficulty)
 
-    # m1 still counts toward the Brier Score: (0.04 + 0.09) / 2 = 0.065.
+    market_rescaled = 0.3**2 - 0.20 + fmean([0.30, 0.20])
+    dataset_rescaled = 0.15
     assert result.market.scored == 2
-    assert result.market.brier_score == pytest.approx(0.065)
-    # Market Questions: file-wide mean (0.30 + 0.20) / 2 = 0.25 leaves m1 out.
-    # Only m2 is adjusted, 0.09 - 0.20 = -0.11, so rescaled = 0.14 and the
-    # index is (1 - √0.14) × 100 ≈ 62.5834.
+    assert result.market.brier_score == pytest.approx(fmean([(0.8 - 1) ** 2, 0.3**2]))
     assert result.market.with_question_difficulty == 1
-    assert result.market.brier_index == pytest.approx(62.5834, abs=1e-4)
-    # Dataset Questions are as in the hand-worked grade, rescaled 0.15.
-    assert result.dataset.brier_index == pytest.approx(61.2702, abs=1e-4)
-    # Overall: rescaled (0.14 + 0.15) / 2 = 0.145, index (1 - √0.145) × 100.
-    assert result.overall_brier_index == pytest.approx(61.9211, abs=1e-4)
+    assert result.market.brier_index == pytest.approx(
+        (1 - math.sqrt(market_rescaled)) * 100
+    )
+    assert result.dataset.brier_index == pytest.approx(
+        (1 - math.sqrt(dataset_rescaled)) * 100
+    )
+    assert result.overall_brier_index == pytest.approx(
+        (1 - math.sqrt(fmean([market_rescaled, dataset_rescaled]))) * 100
+    )
     assert result.latest_question_difficulty_date == date(2026, 7, 19)
     assert result.warnings == (IMPUTED_WARNING,)
 
