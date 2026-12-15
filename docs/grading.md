@@ -28,6 +28,23 @@ ForecastBench leaves a Forecast Set off the leaderboard when more than 5% of its
 - **Dataset Questions.** ForecastBench rejects a Forecast Set that has two usable Forecasts for the same source, id, and requested resolution date. Grading stops with an error for one. Two Forecasts on a date the round did not request are unusable, so they do not stop Grading.
 - **Market Questions.** When a Market Question has more than one usable Forecast, ForecastBench scores each one as a separate row, and so does Grading. Each row counts toward the scored and unresolved counts, the Brier Score, the Brier Index, and the share of Imputed Forecasts.
 
+## Scored Forecasts
+
+`GradingResult.scored_forecasts` holds each Scored Forecast that Grading used. Its rows follow these rules:
+
+- The rows cover resolved outcomes only. An unresolved Market Question has no row.
+- The rows follow Resolution Set order.
+- When a Market Question has more than one usable Forecast, each Forecast is its own row, in Forecast Set order.
+- A row with no usable Forecast has a `forecast` of 0.5 and `imputed` set to `True`.
+- A row has a `question_difficulty` of `None` when the Question Difficulty file has no record for it.
+- `source` is in lowercase.
+
+`(source, id, resolution_date)` identifies a row. The exception is a Market Question with duplicate Forecasts, whose rows share that key.
+
+The mean `brier_score` of the rows of one question type is that question type's Brier Score. The mean for one source is that source's Brier Score.
+
+The number of rows with `imputed` set can be lower than `QuestionTypeGrade.imputed`. `QuestionTypeGrade.imputed` also counts unresolved Market Questions with no usable Forecast, and those have no row.
+
 ## Brier Index
 
 The Brier Index adjusts each Brier Score for Question Difficulty, so that rounds of unequal difficulty compare fairly. ForecastBench publishes Question Difficulty in `question_fixed_effects.tournament_leaderboard.json`.

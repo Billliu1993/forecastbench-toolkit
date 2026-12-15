@@ -231,7 +231,11 @@ from forecastbench_toolkit import grade
 result = grade("2024-03-15.example_org.1.json")
 print(result.market.brier_score, result.dataset.brier_score)
 print(result.overall_brier_index)
+for row in result.scored_forecasts:
+    print(row.source, row.id, row.resolution_date, row.forecast, row.brier_score)
 ```
+
+`result.scored_forecasts` holds each Scored Forecast that Grading used, with its outcome, its Brier Score, and its Question Difficulty. To compare two Forecast Sets for the same round question by question, pair their rows. The rows follow the same matching rules as the Brier Scores in the Grading Artifact. [Scored Forecasts](docs/grading.md#scored-forecasts) lists which rows Grading returns and the key that identifies a row.
 
 Grading reads the round from the Forecast Set's `question_set` field, which must name a dated Question Set, such as `2024-03-15-llm.json`. Grading does not need the Question Set or a passing Submission Preflight, so you can grade a Forecast Set exactly as you submitted it.
 
@@ -323,7 +327,7 @@ The toolkit handles one Forecast Set or one round at a time, in the current dire
 The public Python interface is limited to these names:
 
 - The functions `download_question_set`, `download_resolution_set`, `validate`, and `grade`.
-- Their result and status types `QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, `QuestionTypeGrade`, and `RefreshStatus`.
+- Their result and status types `QuestionSetDownload`, `ResolutionSetDownload`, `DownloadStatus`, `ValidationResult`, `ValidationStatus`, `GradingResult`, `QuestionTypeGrade`, `ScoredForecast`, `QuestionType`, and `RefreshStatus`.
 - The exception `ToolkitError`.
 
 The `fbtk` CLI calls the same functions, so the CLI and the Python API behave the same way.
