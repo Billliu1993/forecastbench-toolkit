@@ -1166,6 +1166,33 @@ def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
     )
 
 
+def test_a_record_with_no_question_difficulty_counts_as_no_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question_difficulty = [
+        record | {"question_fixed_effect": None} if record["id"] == "m1" else record
+        for record in QUESTION_DIFFICULTY
+    ]
+
+    result = _grade(monkeypatch, tmp_path, question_difficulty=question_difficulty)
+
+    # m1 still counts toward the Brier Score: (0.04 + 0.09) / 2 = 0.065.
+    assert result.market.scored == 2
+    assert result.market.brier_score == pytest.approx(0.065)
+    # Market Questions: file-wide mean (0.30 + 0.20) / 2 = 0.25 leaves m1 out.
+    # Only m2 is adjusted, 0.09 - 0.20 = -0.11, so rescaled = 0.14 and the
+    # index is (1 - √0.14) × 100 ≈ 62.5834.
+    assert result.market.with_question_difficulty == 1
+    assert result.market.brier_index == pytest.approx(62.5834, abs=1e-4)
+    # Dataset Questions are as in the hand-worked grade, rescaled 0.15.
+    assert result.dataset.brier_index == pytest.approx(61.2702, abs=1e-4)
+    # Overall: rescaled (0.14 + 0.15) / 2 = 0.145, index (1 - √0.145) × 100.
+    assert result.overall_brier_index == pytest.approx(61.9211, abs=1e-4)
+    assert result.latest_question_difficulty_date == date(2026, 7, 19)
+    assert result.warnings == (IMPUTED_WARNING,)
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [
@@ -1203,6 +1230,15 @@ def test_a_rescaled_score_below_0_makes_the_brier_index_unavailable(
                 (
                     QUESTION_DIFFICULTY[0] | {"question_fixed_effect": "0.3"},
                     "question_fixed_effect",
+                ),
+                (
+                    QUESTION_DIFFICULTY[0] | {"question_fixed_effect": True},
+                    "question_fixed_effect",
+                ),
+                (
+                    QUESTION_DIFFICULTY[0]
+                    | {"question_fixed_effect": None, "source": None},
+                    "source",
                 ),
                 (
                     {

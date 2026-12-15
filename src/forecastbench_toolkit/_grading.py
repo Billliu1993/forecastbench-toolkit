@@ -427,7 +427,8 @@ def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
             "id": type(identifier) is str,
             "horizon": horizon is None or _is_finite_number(horizon),
             "leaderboard_type": type(record.get("leaderboard_type")) is str,
-            "question_fixed_effect": _is_finite_number(difficulty),
+            "question_fixed_effect": "question_fixed_effect" in record
+            and (difficulty is None or _is_finite_number(difficulty)),
         }
         invalid_fields = [field for field, valid in checks.items() if not valid]
         if forecast_due_date is None or invalid_fields:
@@ -437,7 +438,7 @@ def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
             )
         rounds.add(forecast_due_date)
         question_type = _SOURCE_TYPES.get(source)
-        if question_type is None:
+        if question_type is None or difficulty is None:
             continue
         by_forecast[(forecast_due_date, source, identifier, horizon)] = float(
             difficulty
