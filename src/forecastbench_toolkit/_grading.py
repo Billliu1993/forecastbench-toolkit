@@ -111,7 +111,7 @@ class _ResolutionSet:
 @dataclass(frozen=True, slots=True)
 class _QuestionDifficulty:
     by_forecast: Mapping[_DifficultyKey, float]
-    mean_by_type: Mapping[_QuestionType, float]
+    leaderboard_shift_by_type: Mapping[_QuestionType, float]
     rounds: frozenset[date]
 
     def of(self, outcome: _Outcome, forecast_due_date: date) -> float | None:
@@ -441,7 +441,7 @@ def _parse_question_difficulty(content: bytes) -> _QuestionDifficulty:
         by_type.setdefault(question_type, []).append(float(difficulty))
     return _QuestionDifficulty(
         by_forecast=MappingProxyType(by_forecast),
-        mean_by_type=MappingProxyType(
+        leaderboard_shift_by_type=MappingProxyType(
             {question_type: fmean(values) for question_type, values in by_type.items()}
         ),
         rounds=frozenset(rounds),
@@ -572,10 +572,10 @@ def _question_type_grade(
         for forecast in forecasts
         if forecast.question_difficulty is not None
     ]
-    # Adding the file-wide mean Question Difficulty is the leaderboard's shift
-    # that puts always forecasting 0.5 at a rescaled score of 0.25.
     rescaled = (
-        fmean(adjusted) + difficulty.mean_by_type[question_type] if adjusted else None
+        fmean(adjusted) + difficulty.leaderboard_shift_by_type[question_type]
+        if adjusted
+        else None
     )
     grade = QuestionTypeGrade(
         scored=len(forecasts),
